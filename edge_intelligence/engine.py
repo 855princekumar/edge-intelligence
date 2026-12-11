@@ -5,7 +5,7 @@ import json
 import os
 from datetime import datetime, timedelta
 
-from edge_intelligence import __version__, detectors, kev, narrator, source
+from edge_intelligence import __version__, detectors, files, kev, ml, narrator, source
 
 GUARD = timedelta(minutes=2)          # as EdgeShell's data integrity windows
 
@@ -61,13 +61,41 @@ def risk_windows(fleet):
     return sorted(out, key=lambda w: (w['node'], w['start']))
 
 
+def load(cfg, eng=None, now=None, recent_days=None):
+    """The fleet from EdgeShell's database, or (standalone) from a folder of CSV files."""
+    rd = recent_days or cfg.recent_days
+    if cfg.data_dir and not eng:
+        return files.load(cfg.data_dir, now=now, recent_days=rd, baseline_days=cfg.baseline_days)
+    return source.load(eng or source.engine(cfg.database_url), now=now, recent_days=rd, baseline_days=cfg.baseline_days)
+
+
+def series(fleet, findings, days, limit=12):
+    """Daily values for the flagged nodes (worst first), for the report's charts."""
+    out, seen = {}, []
+    for f in findings:
+        if f.node_id not in seen:
+            seen.append(f.node_id)
+    for nid in seen[:limit]:
+        rows = detectors.daily(fleet.hourly.get(nid, []), fleet.start, days)
+        out[fleet.nodes[nid]['name']] = {
+            'start': fleet.start.isoformat() + 'Z', 'recent_from_day': days - (fleet.now - fleet.split).days,
+            'temp_max': [d['temp_max'] if d else None for d in rows],
+            'under_voltage': [d['under_voltage'] if d else None for d in rows],
+            'input_volts_min': [d['input_volts_min'] if d else None for d in rows],
+            'throttled': [d['throttled'] if d else None for d in rows],
+            'uptime': [round(d['up'] / d['samples'] * 100, 1) if d and d['samples'] else None for d in rows],
+            'disk': [d['disk_max'] if d else None for d in rows]}
+    return out
+
+
 def run(cfg, eng=None, now=None, narrate=True, second_opinion=None):
     """second_opinion: ask Kev (default: with the narrative, so once a day; about 6 s a node on 2 CPU cores)."""
     second_opinion = narrate if second_opinion is None else second_opinion
-    eng = eng or source.engine(cfg.database_url)
-    fleet = source.load(eng, now=now, recent_days=cfg.recent_days, baseline_days=cfg.baseline_days)
-    findings = detectors.detect(fleet, cfg.recent_days, cfg.baseline_days)
+    fleet = load(cfg, eng, now)
+    findings = detectors.detect(fleet, cfg.recent_days, cfg.baseline_days, rules=cfg.rules, enabled=cfg.detectors,
+                                plugins=cfg.plugin_detectors())
     feats = {nid: features(fleet, nid, cfg.recent_days, cfg.baseline_days) for nid in fleet.nodes}
+    analysis = ml.analyse(cfg, lambda t, rd: load(cfg, eng, now=t, recent_days=rd), fleet, heavy=narrate or bool(second_opinion))
     candidates = {nid: f for nid, f in feats.items() if active(f)}
     if second_opinion:
         opinions, kev_note = kev.second_opinion(cfg, candidates)
@@ -77,6 +105,7 @@ def run(cfg, eng=None, now=None, narrate=True, second_opinion=None):
     names = {nid: n['name'] for nid, n in fleet.nodes.items()}
     report = {
         'engine': 'edge-intelligence %s' % __version__,
+        'source': 'csv files' if cfg.data_dir else 'EdgeShell database',
         'generated_at': datetime.utcnow().replace(microsecond=0).isoformat() + 'Z',
         'period': {'recent_from': fleet.split.isoformat() + 'Z', 'to': fleet.now.isoformat() + 'Z',
                    'baseline_from': fleet.start.isoformat() + 'Z', 'recent_days': cfg.recent_days,
@@ -92,10 +121,19 @@ def run(cfg, eng=None, now=None, narrate=True, second_opinion=None):
                            'nodes': {names[nid]: {'answers': opinions[nid], 'checks': checks.get(nid, [])}
                                      for nid in sorted(opinions, key=lambda x: names[x])}},
         'data_risk_windows': risk_windows(fleet),
+        'ml': analysis,
+        'series': series(fleet, findings, cfg.baseline_days + cfg.recent_days),
+        'rules': dict(detectors.R),
+        'branding': dict(cfg.report),
         'narrative': None, 'narrative_note': None,
     }
     if narrate:
-        facts = {k: report[k] for k in ('period', 'totals', 'findings', 'second_opinion', 'data_risk_windows')}
+        facts = {'period': report['period'], 'totals': report['totals'],
+                 'nodes_to_act_on': [{'node': f.node_name, 'severity': f.severity, 'what': f.title} for f in findings
+                                     if f.severity != detectors.INFO],
+                 'evidence': [f.as_dict() for f in findings]}
+        if report['second_opinion']['nodes']:
+            facts['second_opinion'] = report['second_opinion']['nodes']
         report['narrative'], report['narrative_note'] = narrator.write(cfg, facts)
     return report
 
@@ -109,10 +147,14 @@ def markdown(report):
              '**%d node(s)**, **%d flagged**: %d critical, %d warning, %d info. Second opinions: %d, disputed: %d.' % (
                  t['nodes'], t['nodes_flagged'], t['critical'], t['warning'], t['info'], t['second_opinions'], t['disputed']), '']
     if report['narrative']:
-        lines += [report['narrative'], '', '---', '']
+        lines += ['## Summary', '', report['narrative'], '']
     elif report.get('narrative_note'):
-        lines += ['_Narrative: %s. The facts below are complete without it._' % report['narrative_note'], '']
-    lines += ['## Findings', '']
+        lines += ['_Summary: %s. The facts below are complete without it._' % report['narrative_note'], '']
+    act = [f for f in report['findings'] if f['severity'] == 'critical']
+    watch = [f for f in report['findings'] if f['severity'] == 'warning']
+    lines += ['## Act now', ''] + (['- **%s**: %s' % (f['node_name'], f['title']) for f in act] or ['Nothing critical.']) + ['']
+    lines += ['## Watch', ''] + (['- **%s**: %s' % (f['node_name'], f['title']) for f in watch] or ['Nothing to watch.']) + ['']
+    lines += ['## Findings, with the numbers', '']
     if not report['findings']:
         lines.append('Nothing to report: every node behaved like its own normal.')
     for f in report['findings']:
@@ -143,9 +185,12 @@ def save(report, out_dir):
     os.makedirs(out_dir, exist_ok=True)
     stamp = report['generated_at'].replace(':', '').replace('-', '')[:15]
     paths = []
+    from edge_intelligence import report_html
+    html = report_html.render(report)
     for name, text in (('report-%s.json' % stamp, json.dumps(report, indent=1, default=str)),
-                       ('report-%s.md' % stamp, markdown(report)),
-                       ('latest.json', json.dumps(report, indent=1, default=str)), ('latest.md', markdown(report))):
+                       ('report-%s.md' % stamp, markdown(report)), ('report-%s.html' % stamp, html),
+                       ('latest.json', json.dumps(report, indent=1, default=str)), ('latest.md', markdown(report)),
+                       ('latest.html', html)):
         path = os.path.join(out_dir, name)
         tmp = path + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as fh:

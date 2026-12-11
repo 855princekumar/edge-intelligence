@@ -1,0 +1,42 @@
+# edge-intelligence on a Raspberry Pi 4 or 5 (arm64), standalone: CSV files or pushed readings in,
+# the web view and the API out. Set EI_API_TOKEN and EI_INGEST_TOKEN in .env (openssl rand -hex 32).
+#   docker compose -f docker/compose.pi.yaml up -d
+# A small model for the summary (Pi 5 8 GB: a 1.5B model; Pi 4 4 GB: 0.5B):
+#   docker compose -f docker/compose.pi.yaml --profile llm up -d
+services:
+  edge-intelligence:
+    build: { context: .., dockerfile: docker/Dockerfile }
+    image: edge-intelligence:local
+    restart: unless-stopped
+    environment:
+      EI_DATA_DIR: /data/input
+      EI_CONFIG: /data/config/config.toml
+      EI_API_TOKEN: ${EI_API_TOKEN:?set EI_API_TOKEN}
+      EI_INGEST_TOKEN: ${EI_INGEST_TOKEN:?set EI_INGEST_TOKEN}
+      EI_LLM_URL: ${EI_LLM_URL:-}
+    ports:
+      - "127.0.0.1:8077:8077"         # put a TLS proxy or the VPN in front; never open it to the internet bare
+    volumes:
+      - ./data/input:/data/input
+      - ./data/config:/data/config
+      - ./data/reports:/data/reports
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1
+
+  llm:
+    profiles: [llm]
+    image: ghcr.io/ggml-org/llama.cpp:server   # multi-arch; pin the digest you tested
+    restart: unless-stopped
+    command: ["-m", "/models/model.gguf", "--host", "0.0.0.0", "--port", "8080", "-c", "4096", "-t", "3", "--no-webui"]
+    volumes:
+      - ./data/models:/models:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 2500m
+    cpus: 3

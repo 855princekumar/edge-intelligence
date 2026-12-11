@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" width="1280" height="520" role="img" aria-labelledby="t d">
+  <title id="t">How edge-intelligence works</title>
+  <desc id="d">Data from EdgeShell's data lake, CSV files or pushed readings flows into three layers: statistics, a second opinion from Kev, and a summary from a local language model. The report goes to the web view, the API, EdgeShell and the operations team.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1020"/><stop offset="1" stop-color="#111a33"/></linearGradient>
+    <filter id="sh"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.35"/></filter>
+  </defs>
+  <style>
+    text { font-family: Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif; }
+    .flow { stroke-dasharray: 6 10; animation: flow 1.2s linear infinite; }
+    @keyframes flow { to { stroke-dashoffset: -32 } }
+    .beat { animation: beat 3s ease-in-out infinite; }
+    @keyframes beat { 0%, 100% { opacity: .55 } 50% { opacity: 1 } }
+    @media (prefers-reduced-motion: reduce) { .flow, .beat { animation: none } }
+  </style>
+  <rect width="1280" height="520" rx="24" fill="url(#bg)"/>
+  <text x="40" y="54" font-size="24" font-weight="800" fill="#f8fafc">How it works</text>
+  <text x="40" y="80" font-size="14" fill="#94a3b8">Read only in, a checked report out. Layers 2 and 3 are optional and never block a run.</text>
+
+  <!-- sources -->
+  <g filter="url(#sh)">
+    <rect x="40" y="120" width="250" height="92" rx="16" fill="#0f2a4a" stroke="#38bdf8" stroke-opacity="0.6"/>
+    <rect x="40" y="232" width="250" height="92" rx="16" fill="#0f2a4a" stroke="#38bdf8" stroke-opacity="0.6"/>
+    <rect x="40" y="344" width="250" height="92" rx="16" fill="#0f2a4a" stroke="#38bdf8" stroke-opacity="0.6"/>
+  </g>
+  <text x="60" y="156" font-size="16" font-weight="750" fill="#e0f2fe">EdgeShell data lake</text>
+  <text x="60" y="182" font-size="13" fill="#93c5fd">SELECT-only account, read-only session</text>
+  <text x="60" y="268" font-size="16" font-weight="750" fill="#e0f2fe">CSV files</text>
+  <text x="60" y="294" font-size="13" fill="#93c5fd">exported by any system</text>
+  <text x="60" y="380" font-size="16" font-weight="750" fill="#e0f2fe">POST /v1/ingest</text>
+  <text x="60" y="406" font-size="13" fill="#93c5fd">readings pushed, own token</text>
+
+  <!-- engine -->
+  <rect x="370" y="110" width="520" height="340" rx="22" fill="#ffffff" fill-opacity="0.03" stroke="#a78bfa" stroke-opacity="0.55" stroke-dasharray="8 7"/>
+  <text x="392" y="140" font-size="12.5" font-weight="800" fill="#c4b5fd" letter-spacing="1.6">EDGE-INTELLIGENCE</text>
+  <g filter="url(#sh)">
+    <rect x="392" y="156" width="476" height="96" rx="16" fill="#1e1b4b" stroke="#a78bfa"/>
+    <rect x="392" y="270" width="228" height="160" rx="16" fill="#052e2b" stroke="#34d399"/>
+    <rect x="640" y="270" width="228" height="160" rx="16" fill="#0c2340" stroke="#38bdf8"/>
+  </g>
+  <circle class="beat" cx="842" cy="180" r="14" fill="#a78bfa"/><text x="842" y="185" font-size="13" font-weight="800" fill="#1e1b4b" text-anchor="middle">1</text>
+  <text x="412" y="190" font-size="17" font-weight="800" fill="#ede9fe">Statistics, always</text>
+  <text x="412" y="214" font-size="13" fill="#c4b5fd">each node against its own last 28 days: Poisson rate tests,</text>
+  <text x="412" y="234" font-size="13" fill="#c4b5fd">Theil-Sen trends, median and MAD; every flag with its numbers</text>
+  <circle class="beat" cx="594" cy="294" r="14" fill="#34d399"/><text x="594" y="299" font-size="13" font-weight="800" fill="#052e2b" text-anchor="middle">3</text>
+  <text x="412" y="304" font-size="17" font-weight="800" fill="#d1fae5">Kev</text>
+  <text x="412" y="330" font-size="13" fill="#6ee7b7">open decision model</text>
+  <text x="412" y="350" font-size="13" fill="#6ee7b7">calibrated second opinion</text>
+  <text x="412" y="370" font-size="13" fill="#6ee7b7">sentences in, no names</text>
+  <text x="412" y="400" font-size="13" font-weight="700" fill="#a7f3d0">agree · uncertain · DISPUTED</text>
+  <circle class="beat" cx="842" cy="294" r="14" fill="#38bdf8"/><text x="842" y="299" font-size="13" font-weight="800" fill="#0c2340" text-anchor="middle">2</text>
+  <text x="660" y="304" font-size="17" font-weight="800" fill="#e0f2fe">Local LLM</text>
+  <text x="660" y="330" font-size="13" fill="#7dd3fc">llama.cpp, one small model</text>
+  <text x="660" y="350" font-size="13" fill="#7dd3fc">writes the summary only</text>
+  <text x="660" y="370" font-size="13" fill="#7dd3fc">facts in, never raw logs</text>
+  <text x="660" y="400" font-size="13" font-weight="700" fill="#bae6fd">every number checked</text>
+
+  <!-- outputs -->
+  <g filter="url(#sh)">
+    <rect x="970" y="120" width="270" height="72" rx="16" fill="#3b0d2c" stroke="#f472b6" stroke-opacity="0.7"/>
+    <rect x="970" y="208" width="270" height="72" rx="16" fill="#3b0d2c" stroke="#f472b6" stroke-opacity="0.7"/>
+    <rect x="970" y="296" width="270" height="72" rx="16" fill="#3b0d2c" stroke="#f472b6" stroke-opacity="0.7"/>
+    <rect x="970" y="384" width="270" height="52" rx="16" fill="#3b0d2c" stroke="#f472b6" stroke-opacity="0.7"/>
+  </g>
+  <text x="990" y="152" font-size="16" font-weight="750" fill="#fce7f3">Web view</text>
+  <text x="990" y="176" font-size="13" fill="#f9a8d4">tiles, findings, disputes, windows</text>
+  <text x="990" y="240" font-size="16" font-weight="750" fill="#fce7f3">API</text>
+  <text x="990" y="264" font-size="13" fill="#f9a8d4">GET /v1/report/latest, token</text>
+  <text x="990" y="328" font-size="16" font-weight="750" fill="#fce7f3">EdgeShell Insights</text>
+  <text x="990" y="352" font-size="13" fill="#f9a8d4">reports, node cards, alerts</text>
+  <text x="990" y="416" font-size="15" font-weight="750" fill="#fce7f3">JSON and Markdown files</text>
+
+  <!-- flows -->
+  <g fill="none" stroke-width="3" stroke-linecap="round">
+    <path class="flow" d="M290 166 C330 166 340 204 392 204" stroke="#38bdf8"/>
+    <path class="flow" d="M290 278 C330 278 340 214 392 214" stroke="#38bdf8"/>
+    <path class="flow" d="M290 390 C340 390 340 224 392 224" stroke="#38bdf8"/>
+    <path class="flow" d="M506 252 L506 270" stroke="#a78bfa"/>
+    <path class="flow" d="M754 252 L754 270" stroke="#a78bfa"/>
+    <path class="flow" d="M868 204 C920 204 920 156 970 156" stroke="#f472b6"/>
+    <path class="flow" d="M868 214 C920 214 920 244 970 244" stroke="#f472b6"/>
+    <path class="flow" d="M868 224 C930 224 930 332 970 332" stroke="#f472b6"/>
+    <path class="flow" d="M868 234 C940 234 940 410 970 410" stroke="#f472b6"/>
+  </g>
+  <text x="40" y="490" font-size="13" fill="#64748b">No paid API, no GPU. A Raspberry Pi 4 or 5 runs layer 1, and a small model too (docs/STANDALONE.md).</text>
+</svg>

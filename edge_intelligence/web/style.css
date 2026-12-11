@@ -1,0 +1,49 @@
+:root {
+  --bg: #f6f7fb; --card: #ffffff; --ink: #0f172a; --mute: #64748b; --line: #e2e8f0; --brand: #6d28d9; --brand2: #0ea5e9;
+  --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --info: #475569;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0b1020; --card: #121a2e; --ink: #e5e7eb; --mute: #94a3b8; --line: #1f2a44; --brand: #a78bfa; --brand2: #38bdf8;
+          --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --info: #cbd5e1; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
+.top { display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line);
+       position: sticky; top: 0; z-index: 2; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; letter-spacing: -0.2px; }
+.meta { color: var(--mute); font-size: 12.5px; flex: 1; min-width: 200px; }
+.actions { display: flex; gap: 8px; }
+main { max-width: 1200px; margin: 0 auto; padding: 18px 16px 40px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 16px; }
+.narrow { max-width: 440px; margin: 60px auto; }
+h1 { margin: 0 0 6px; font-size: 22px; } h2 { margin: 0 0 10px; font-size: 16px; } h3 { margin: 12px 0 4px; font-size: 14.5px; }
+.muted { color: var(--mute); } .small { font-size: 12.5px; font-weight: 400; }
+.err { color: var(--bad); min-height: 1em; }
+input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); margin: 6px 0 10px; }
+.btn { border: 0; background: linear-gradient(135deg, var(--brand), var(--brand2)); color: #fff; padding: 8px 14px; border-radius: 10px;
+       font-weight: 700; cursor: pointer; }
+.btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.tile .v { font-size: 26px; font-weight: 800; } .tile .l { color: var(--mute); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.tile.ok .v { color: var(--ok); } .tile.warn .v { color: var(--warn); } .tile.bad .v { color: var(--bad); }
+.row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 999px; padding: 3px 10px; cursor: pointer; font-size: 12.5px; }
+.chip.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--mute); font-weight: 700; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.pill { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: 11.5px; font-weight: 700; margin: 1px 4px 1px 0;
+        border: 1px solid currentColor; }
+.pill.critical { color: var(--bad); } .pill.warning { color: var(--warn); } .pill.info { color: var(--info); } .pill.ok { color: var(--ok); }
+.narrative p { margin: 4px 0; } .narrative .li { padding-left: 14px; position: relative; margin: 2px 0; }
+.narrative .li::before { content: ''; position: absolute; left: 3px; top: .65em; width: 5px; height: 5px; border-radius: 50%; background: var(--brand); }
+footer { text-align: center; padding: 18px; }
+td:first-child { white-space: nowrap; font-weight: 600; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; } @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+.field { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0; font-size: 13px; }
+.field input { width: 150px; margin: 0; padding: 6px 8px; } .field input[type=checkbox] { width: auto; }
+.rules .field span { text-transform: capitalize; }

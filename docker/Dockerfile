@@ -1,10 +1,13 @@
 # edge-intelligence: small, non-root, no compilers in the final image.
 FROM python:3.12-slim AS build
 WORKDIR /src
-COPY requirements.txt pyproject.toml README.md ./
+# ML=0 leaves the random forest out (a smaller image for small devices); correlations and clusters stay.
+ARG ML=1
+COPY requirements.txt requirements-ml.txt pyproject.toml README.md ./
 COPY edge_intelligence ./edge_intelligence
 RUN python -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
+ && if [ "$ML" = "1" ]; then /opt/venv/bin/pip install --no-cache-dir -r requirements-ml.txt; fi \
  && /opt/venv/bin/pip install --no-cache-dir --no-deps .
 
 FROM python:3.12-slim

@@ -1,0 +1,46 @@
+# edge-intelligence settings. Point EI_CONFIG at a copy of this file.
+# Secrets (the database URL, tokens, the Kev key) are refused here: set them in the environment.
+# The web view's Settings panel edits the [windows], [rules], [detectors], [ml] and [report] parts.
+
+[source]
+# Standalone: a folder of CSV files (docs/STANDALONE.md). With EdgeShell, set EI_DATABASE_URL instead.
+# data_dir = "/data/input"
+out_dir = "/data/reports"
+
+[windows]
+recent_days = 7          # the window judged
+baseline_days = 28       # each node's own normal, just before it
+
+[rules]
+# Any rule left out keeps its default (docs/CONFIG.md lists them all).
+p_alert = 0.01
+hot_minutes_warning = 60
+throttled_minutes_warning = 30
+volts_weak = 4.85
+disk_warning = 90
+
+[detectors]
+enabled = ["power", "thermal", "availability", "storage", "peripherals"]
+# plugins = ["my_modbus_detector"]   # installed packages with an edge_intelligence.detectors entry point
+
+[ml]
+enabled = true                # correlations and clusters (standard library)
+forest = true                 # the random forest (needs edge-intelligence[ml]), trained with the daily report
+clusters = 0                  # 0: chosen by the silhouette score
+min_faults_for_forest = 6
+
+[llm]
+# url = "http://llm:8080"    # llama.cpp llama-server
+model = "local"
+
+[kev]
+# url = "http://kev:8009"
+
+[schedule]
+interval_min = 60
+report_hour_utc = 1
+
+[report]
+organisation = "Your organisation"
+title = "Fleet Intelligence Report"
+prepared_for = "Operations team"

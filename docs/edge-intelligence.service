@@ -1,0 +1,36 @@
+# edge-intelligence as a service on a Raspberry Pi or any Linux machine (docs/STANDALONE.md).
+# Set the tokens and the source with: sudo systemctl edit edge-intelligence
+#   [Service]
+#   Environment=EI_API_TOKEN=...            (openssl rand -hex 32)
+#   Environment=EI_INGEST_TOKEN=...         (another one, only to push readings)
+#   Environment=EI_DATA_DIR=/var/lib/edge-intelligence/input
+[Unit]
+Description=edge-intelligence, the analytical engine
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ei
+Group=ei
+Environment=EI_OUT_DIR=/var/lib/edge-intelligence/reports
+Environment=EI_CONFIG=/var/lib/edge-intelligence/config.toml
+Environment=EI_PORT=8077
+ExecStart=/opt/edge-intelligence/bin/edge-intelligence serve
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/edge-intelligence
+MemoryMax=512M
+CPUQuota=100%
+
+[Install]
+WantedBy=multi-user.target

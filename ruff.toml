@@ -4,4 +4,5 @@ target-version = "py311"
 select = ["E", "F", "W", "B", "S", "UP"]
 ignore = ["S104", "S603", "S607", "B008", "UP015", "UP031", "UP038"]
 [lint.per-file-ignores]
-"tests/*" = ["S101", "S105", "S106", "B011", "S310"]
+"tests/*" = ["S101", "S105", "S106", "B011", "S310", "S311"]
+"edge_intelligence/report_html.py" = ["E501"]

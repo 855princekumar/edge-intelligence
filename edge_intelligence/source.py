@@ -27,6 +27,7 @@ class Fleet:
     power: dict = field(default_factory=dict)          # id -> [event dict, ...]
     thermal: dict = field(default_factory=dict)        # id -> [cycle dict, ...]
     faults: list = field(default_factory=list)         # hardware faults (ground truth for `evaluate`)
+    peripherals: dict = field(default_factory=dict)    # id -> [{'bus', 'device', 'at', 'count', 'kind'}, ...]
 
 
 def engine(url):
