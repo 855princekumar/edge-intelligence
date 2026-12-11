@@ -224,3 +224,26 @@ def test_detector_plugins_come_from_installed_entry_points(cfg, monkeypatch):
     cfg.plugins = ['not_installed']
     with pytest.raises(SystemExit, match='not installed'):
         engine.run(cfg, now=NOW, narrate=False)
+
+
+def test_peripheral_events_from_edgeshell_are_read_and_judged(db):
+    from datetime import timedelta
+
+    from sqlalchemy import create_engine
+    w = create_engine(db)
+    with w.begin() as c:
+        c.execute(text('CREATE TABLE peripheral_events (id INTEGER PRIMARY KEY, node_id INTEGER, node_name TEXT, bus TEXT, '
+                       'device TEXT, kind TEXT, count INTEGER, at DATETIME)'))
+        for i in range(5):
+            c.execute(text("INSERT INTO peripheral_events (node_id, bus, device, kind, count, at) "
+                           "VALUES (1, 'usb', 'FT232R USB UART (0403:6001)', 'disconnect', 1, :t)"),
+                      {'t': NOW - timedelta(days=1 + i)})
+    f = source.load(source.engine(db), now=NOW)
+    assert len(f.peripherals[1]) == 5
+    found = [x for x in detectors.detect(f, 7, 28) if x.kind == 'peripheral']
+    assert found and found[0].node_name == 'steady' and found[0].evidence['events_recent'] == 5
+
+
+def test_an_older_edgeshell_without_peripheral_events_still_works(db):
+    f = source.load(source.engine(db), now=NOW)
+    assert f.peripherals == {} and len(f.nodes) == 6

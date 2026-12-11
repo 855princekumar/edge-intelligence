@@ -20,6 +20,8 @@ GRANT SELECT (node_id, started_at, hot_at, ended_at, peak, throttled, under_volt
   ON edgeshell.thermal_cycles TO 'ei_reader'@'%';
 GRANT SELECT (node_id, component, severity, started_at, created_at, undervoltage_hint)
   ON edgeshell.hw_faults TO 'ei_reader'@'%';
+-- EdgeShell 1.23.0 and later: USB, serial and LAN device changes on the nodes
+GRANT SELECT (node_id, bus, device, kind, count, at) ON edgeshell.peripheral_events TO 'ei_reader'@'%';
 ```
 
 Restrict `'%'` to the engine's container network if you can. The engine also
