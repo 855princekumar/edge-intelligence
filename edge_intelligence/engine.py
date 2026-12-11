@@ -61,13 +61,18 @@ def risk_windows(fleet):
     return sorted(out, key=lambda w: (w['node'], w['start']))
 
 
-def run(cfg, eng=None, now=None, narrate=True):
+def run(cfg, eng=None, now=None, narrate=True, second_opinion=None):
+    """second_opinion: ask Kev (default: with the narrative, so once a day; about 6 s a node on 2 CPU cores)."""
+    second_opinion = narrate if second_opinion is None else second_opinion
     eng = eng or source.engine(cfg.database_url)
     fleet = source.load(eng, now=now, recent_days=cfg.recent_days, baseline_days=cfg.baseline_days)
     findings = detectors.detect(fleet, cfg.recent_days, cfg.baseline_days)
     feats = {nid: features(fleet, nid, cfg.recent_days, cfg.baseline_days) for nid in fleet.nodes}
     candidates = {nid: f for nid, f in feats.items() if active(f)}
-    opinions, kev_note = kev.second_opinion(cfg, candidates)
+    if second_opinion:
+        opinions, kev_note = kev.second_opinion(cfg, candidates)
+    else:
+        opinions, kev_note = {}, 'Kev is asked with the daily report' if cfg.kev_url else 'Kev is not set up (EI_KEV_URL)'
     checks = kev.reconcile(findings, opinions)
     names = {nid: n['name'] for nid, n in fleet.nodes.items()}
     report = {

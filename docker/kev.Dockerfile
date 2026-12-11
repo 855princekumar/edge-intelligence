@@ -12,4 +12,4 @@ RUN pip install --no-cache-dir "torch>=2.6,<2.9" --index-url https://download.py
 ENV HF_HOME=/cache PYTHONUNBUFFERED=1 KEV_MODEL=jaredpalmer/kev-0.8b
 USER kev
 EXPOSE 8009
-CMD ["sh", "-c", "exec python -m kev.serve --run \"$KEV_MODEL\" --device cpu --host 0.0.0.0 --port 8009"]
+CMD ["sh", "-c", "exec python -m kev.serve --run \"$KEV_MODEL\" --host 0.0.0.0 --port 8009"]

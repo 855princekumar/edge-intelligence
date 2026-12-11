@@ -69,7 +69,7 @@ def load(eng, now=None, recent_days=7, baseline_days=28):
         if not ids:
             return f
         # the column list is the constant HOURLY above; the values are bound parameters
-        sql = 'SELECT %s FROM metrics_hourly WHERE hour >= :s AND hour < :e ORDER BY node_id, hour' % ', '.join(HOURLY)  # noqa: S608
+        sql = 'SELECT %s FROM metrics_hourly WHERE hour >= :s AND hour < :e ORDER BY node_id, hour' % ', '.join(HOURLY)  # noqa: S608  # nosec B608
         for r in _rows(c, sql, s=start, e=now):
             if r['node_id'] in f.nodes:
                 r['hour'] = _naive(r['hour'])

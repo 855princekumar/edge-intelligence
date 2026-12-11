@@ -64,7 +64,7 @@ def write(cfg, facts):
     req = urllib.request.Request(cfg.llm_url + '/v1/chat/completions', data=body, method='POST',  # noqa: S310 - http(s) checked
                                  headers={'Content-Type': 'application/json'})
     try:
-        with urllib.request.urlopen(req, timeout=cfg.llm_timeout_s) as r:  # noqa: S310 - the operator's own model URL
+        with urllib.request.urlopen(req, timeout=cfg.llm_timeout_s) as r:  # noqa: S310  # nosec B310 - http(s) checked above
             data = json.loads(r.read().decode('utf-8'))
         text = data['choices'][0]['message']['content']
     except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TimeoutError) as e:

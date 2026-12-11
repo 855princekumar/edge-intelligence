@@ -103,7 +103,8 @@ def cmd_serve(cfg, _args):
                 print('run failed: %s' % type(e).__name__, file=sys.stderr)
             time.sleep(cfg.interval_min * 60)
     threading.Thread(target=loop, daemon=True).start()
-    srv = ThreadingHTTPServer((os.environ.get('EI_BIND', '0.0.0.0'), int(os.environ.get('EI_PORT', '8077'))), Handler)
+    # all interfaces of the container: reached on the stack's private network only (no published port); token required
+    srv = ThreadingHTTPServer((os.environ.get('EI_BIND', '0.0.0.0'), int(os.environ.get('EI_PORT', '8077'))), Handler)  # nosec B104
     srv.token, srv.out_dir = cfg.api_token, cfg.out_dir
     print('edge-intelligence %s serving on %s:%d' % (__version__, *srv.server_address), file=sys.stderr)
     srv.serve_forever()

@@ -71,9 +71,9 @@ def test_each_pattern_is_found_and_normal_nodes_stay_quiet(db):
 
 # ------------------------------------------------------------------ layer 3: Kev
 def kev_answers(path, body):
-    facts = body['state']['facts']
-    weak = facts['under_voltage_events_recent'] > 0
-    hot = facts['hot_minutes_recent'] > 0
+    state = body['state']
+    weak = 'dropped below the safe voltage' in state
+    hot = 'above 70 C' in state
     return 200, {'model': 'kev-latest', 'answers': {
         'supply_failing': {'type': 'noul', 'noul': 0.92 if weak else 0.05},
         'needs_visit': {'type': 'noul', 'noul': 0.8 if weak else 0.1},
@@ -85,7 +85,7 @@ def kev_answers(path, body):
 def test_kev_gives_a_second_opinion_and_disagreements_are_marked(cfg, fake):
     k = fake(kev_answers)
     cfg.kev_url, cfg.kev_api_key = k.url, 'kev-key'
-    rep = engine.run(cfg, now=NOW, narrate=False)
+    rep = engine.run(cfg, now=NOW, narrate=False, second_opinion=True)
     sent = k.seen[0]
     assert sent['path'] == '/v1/systemone' and sent['auth'] == 'Bearer kev-key'
     assert set(sent['body']['questions']) == set(kev.QUESTIONS)
