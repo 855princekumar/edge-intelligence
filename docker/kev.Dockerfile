@@ -2,7 +2,7 @@
 # opinion. PyTorch comes from its CPU-only index first, so the CUDA build
 # (several GB) is never pulled. Kev-0.8B is the size that fits a server
 # without a GPU; the weights download on first start into /cache.
-FROM python:3.12-slim
+FROM python:3.13-slim
 RUN apt-get update -q && apt-get upgrade -y -q && apt-get install -y -q --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10002 --home-dir /cache --shell /usr/sbin/nologin kev \
