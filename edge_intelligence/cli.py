@@ -1,9 +1,9 @@
 """edge-intelligence command line.
 
   edge-intelligence run [--no-narrative] [--stdout]   one run: read, analyse, write the report
-  edge-intelligence evaluate [--days 180]             backtest against the faults on the Hardware page
-  edge-intelligence serve                             run on a schedule and answer GET /v1/report/latest
-  edge-intelligence check                             show the settings (no secrets) and test the database
+  edge-intelligence evaluate [--days 180]             backtest against the recorded faults
+  edge-intelligence serve                             the web view, the API, and runs on a schedule
+  edge-intelligence check                             show the settings (no secrets) and test the source
 """
 import argparse
 import hmac
@@ -15,8 +15,14 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from edge_intelligence import __version__, engine, evaluate, source
+from edge_intelligence import __version__, engine, evaluate, files, settings
 from edge_intelligence.config import Config
+
+WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
+STATIC = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
+          '/style.css': ('style.css', 'text/css; charset=utf-8'), '/logo.svg': ('logo.svg', 'image/svg+xml')}
+MAX_INGEST_BYTES = 2 * 1024 * 1024
+RUN_GAP_S = 60
 
 
 def cmd_run(cfg, args):
@@ -40,13 +46,14 @@ def cmd_evaluate(cfg, args):
 
 
 def cmd_check(cfg, _args):
-    shown = {k: v for k, v in vars(cfg).items() if k not in ('kev_api_key', 'api_token', 'database_url')}
-    shown['database'] = 'set' if cfg.database_url else 'NOT SET'
+    shown = {k: v for k, v in vars(cfg).items() if k not in ('kev_api_key', 'api_token', 'database_url', 'ingest_token')}
+    shown['database'] = 'set' if cfg.database_url else 'not set'
     shown['api_token'] = 'set' if cfg.api_token else 'not set (serve refuses to start)'
+    shown['ingest_token'] = 'set' if cfg.ingest_token else 'not set (POST /v1/ingest is off)'
     print(json.dumps(shown, indent=1))
-    if cfg.database_url:
-        f = source.load(source.engine(cfg.database_url), recent_days=cfg.recent_days, baseline_days=cfg.baseline_days)
-        print('database ok: %d active node(s), %d with hourly data' % (len(f.nodes), len(f.hourly)))
+    if cfg.database_url or cfg.data_dir:
+        f = engine.load(cfg)
+        print('source ok: %d node(s), %d with hourly data' % (len(f.nodes), len(f.hourly)))
     return 0
 
 
@@ -54,41 +61,130 @@ class Handler(BaseHTTPRequestHandler):
     server_version = 'edge-intelligence'
     sys_version = ''
 
-    def _send(self, code, body, ctype='application/json'):
+    def _send(self, code, body, ctype='application/json', csp=None):
         data = body.encode('utf-8') if isinstance(body, str) else body
         self.send_response(code)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Security-Policy', csp or ("default-src 'self'; img-src 'self' data:; style-src 'self'; "
+                                                            "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+                                                            "base-uri 'none'; form-action 'none'"))
         self.end_headers()
         self.wfile.write(data)
 
-    def do_GET(self):  # noqa: N802 - the http.server name
-        if self.path == '/health':
-            return self._send(200, '{"ok": true}')
+    def _token_ok(self, token):
         auth = self.headers.get('Authorization', '')
-        if not hmac.compare_digest(auth.encode(), ('Bearer ' + self.server.token).encode()):
+        return bool(token) and hmac.compare_digest(auth.encode(), ('Bearer ' + token).encode())
+
+    def do_GET(self):  # noqa: N802 - the http.server name
+        path = self.path.split('?', 1)[0]
+        if path == '/health':
+            return self._send(200, '{"ok": true}')
+        if path in STATIC:
+            fname, ctype = STATIC[path]
+            with open(os.path.join(WEB, fname), 'rb') as fh:
+                return self._send(200, fh.read(), ctype)
+        if not self._token_ok(self.server.token):
             return self._send(401, '{"error": "unauthorized"}')
+        if path == '/v1/config':
+            return self._send(200, json.dumps(settings.current(self.server.cfg)))
         names = {'/v1/report/latest': ('latest.json', 'application/json'),
-                 '/v1/report/latest.md': ('latest.md', 'text/markdown; charset=utf-8')}
-        if self.path not in names:
+                 '/v1/report/latest.md': ('latest.md', 'text/markdown; charset=utf-8'),
+                 '/v1/report/latest.html': ('latest.html', 'text/html; charset=utf-8')}
+        if path not in names:
             return self._send(404, '{"error": "not found"}')
-        fname, ctype = names[self.path]
+        fname, ctype = names[path]
+        # the HTML report has no script at all: only its own inline styles are allowed
+        csp = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; "
+               "form-action 'none'") if fname.endswith('.html') else None
         try:
             with open(os.path.join(self.server.out_dir, fname), 'rb') as fh:
-                return self._send(200, fh.read(), ctype)
+                return self._send(200, fh.read(), ctype, csp)
         except FileNotFoundError:
             return self._send(404, '{"error": "no report yet"}')
+
+    def do_POST(self):  # noqa: N802
+        path = self.path.split('?', 1)[0]
+        if path == '/v1/ingest':
+            return self._ingest()
+        if path == '/v1/config':
+            return self._config()
+        if path == '/v1/run':
+            if not self._token_ok(self.server.token):
+                return self._send(401, '{"error": "unauthorized"}')
+            if time.time() - self.server.last_manual < RUN_GAP_S:
+                return self._send(429, '{"error": "a run was started less than a minute ago"}')
+            self.server.last_manual = time.time()
+            self.server.wake.set()
+            return self._send(202, '{"ok": true, "message": "run started"}')
+        return self._send(404, '{"error": "not found"}')
+
+    def _config(self):
+        if not self._token_ok(self.server.token):
+            return self._send(401, '{"error": "unauthorized"}')
+        try:
+            n = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            n = -1
+        if not 0 < n <= 64 * 1024 or 'application/json' not in (self.headers.get('Content-Type') or ''):
+            return self._send(400, '{"error": "send the settings as JSON, at most 64 KB"}')
+        try:
+            change = settings.clean(json.loads(self.rfile.read(n).decode('utf-8')))
+            with self.server.lock:
+                out = settings.save(self.server.cfg, change)
+        except PermissionError as e:
+            return self._send(409, json.dumps({'error': str(e)}))
+        except (ValueError, TypeError, KeyError, UnicodeDecodeError) as e:
+            return self._send(400, json.dumps({'error': 'not saved: %s' % str(e)[:200]}))
+        except SystemExit as e:                           # the same checks as at start refused it
+            return self._send(400, json.dumps({'error': 'not saved: %s' % str(e)[:200]}))
+        return self._send(200, json.dumps(dict(out, saved=True)))
+
+    def _ingest(self):
+        cfg = self.server.cfg
+        if not cfg.data_dir or not cfg.ingest_token:
+            return self._send(404, '{"error": "ingest is off (set EI_DATA_DIR and EI_INGEST_TOKEN)"}')
+        if not self._token_ok(cfg.ingest_token):
+            return self._send(401, '{"error": "unauthorized"}')
+        try:
+            n = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            n = -1
+        if not 0 < n <= MAX_INGEST_BYTES:
+            return self._send(413, '{"error": "send 1 byte to 2 MB"}')
+        if 'application/json' not in (self.headers.get('Content-Type') or ''):
+            return self._send(415, '{"error": "Content-Type: application/json"}')
+        try:
+            rows = files.validate(json.loads(self.rfile.read(n).decode('utf-8')))
+        except (ValueError, UnicodeDecodeError) as e:
+            return self._send(400, json.dumps({'error': str(e)[:200]}))
+        with self.server.lock:
+            count = files.append(cfg.data_dir, rows)
+        return self._send(200, json.dumps({'ok': True, 'stored': count}))
 
     def log_message(self, fmt, *args):
         sys.stderr.write('%s %s\n' % (self.address_string(), fmt % args))
 
 
+def make_server(cfg, bind, port):
+    srv = ThreadingHTTPServer((bind, port), Handler)
+    srv.token, srv.out_dir, srv.cfg = cfg.api_token, cfg.out_dir, cfg
+    srv.lock, srv.wake, srv.last_manual = threading.Lock(), threading.Event(), 0.0
+    return srv
+
+
 def cmd_serve(cfg, _args):
     cfg.require_db()
     if len(cfg.api_token) < 32:
-        raise SystemExit('EI_API_TOKEN must be set, at least 32 characters (EdgeShell sends it to read the report)')
+        raise SystemExit('EI_API_TOKEN must be set, at least 32 characters (it signs in to the web view and the API)')
+    if cfg.ingest_token and len(cfg.ingest_token) < 32:
+        raise SystemExit('EI_INGEST_TOKEN must be at least 32 characters')
+    # all interfaces of the container or host; put it behind a firewall or a TLS proxy (docs/STANDALONE.md)
+    srv = make_server(cfg, os.environ.get('EI_BIND', '0.0.0.0'), int(os.environ.get('EI_PORT', '8077')))  # nosec B104
 
     def loop():
         last_narrated = None
@@ -96,16 +192,16 @@ def cmd_serve(cfg, _args):
             now = datetime.utcnow()
             narrate = now.hour == cfg.report_hour_utc and last_narrated != now.date()
             try:
+                with srv.lock:
+                    pass                                  # wait for an ingest in progress to finish
                 engine.save(engine.run(cfg, narrate=narrate), cfg.out_dir)
                 if narrate:
                     last_narrated = now.date()
             except Exception as e:                        # noqa: BLE001 - keep serving the last report
                 print('run failed: %s' % type(e).__name__, file=sys.stderr)
-            time.sleep(cfg.interval_min * 60)
+            srv.wake.wait(cfg.interval_min * 60)
+            srv.wake.clear()
     threading.Thread(target=loop, daemon=True).start()
-    # all interfaces of the container: reached on the stack's private network only (no published port); token required
-    srv = ThreadingHTTPServer((os.environ.get('EI_BIND', '0.0.0.0'), int(os.environ.get('EI_PORT', '8077'))), Handler)  # nosec B104
-    srv.token, srv.out_dir = cfg.api_token, cfg.out_dir
     print('edge-intelligence %s serving on %s:%d' % (__version__, *srv.server_address), file=sys.stderr)
     srv.serve_forever()
 

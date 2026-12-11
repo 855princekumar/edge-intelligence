@@ -1,0 +1,2 @@
+# The random forest (the [ml] extra), pinned for the image
+scikit-learn==1.7.2

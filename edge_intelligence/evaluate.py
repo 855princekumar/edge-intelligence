@@ -15,26 +15,26 @@ only if it improves this table on your own history.
 """
 from datetime import timedelta
 
-from edge_intelligence import detectors, source
+from edge_intelligence import detectors, engine
 
 MATCH = {'power': {'power', 'power-trend'}, 'storage': {'storage'}, 'board': {'thermal', 'throttling', 'reboots', 'availability'},
-         'network': {'availability', 'silent'}, 'peripheral': {'power', 'power-trend', 'reboots'},
+         'network': {'availability', 'silent'}, 'peripheral': {'peripheral', 'power', 'power-trend', 'reboots'},
          'enclosure': {'thermal', 'throttling'}}
 
 
 def backtest(cfg, eng=None, days=180, lead_days=7):
-    eng = eng or source.engine(cfg.database_url)
-    probe = source.load(eng, recent_days=cfg.recent_days, baseline_days=cfg.baseline_days)
+    probe = engine.load(cfg, eng)
     horizon = probe.now - timedelta(days=days)
     faults = [f for f in probe.faults if (f['started_at'] or f['created_at']) and (f['started_at'] or f['created_at']) >= horizon
               and f['component'] in MATCH]
     rows, by_comp = [], {}
     for f in faults:
         t = f['started_at'] or f['created_at']
-        fleet = source.load(eng, now=t, recent_days=lead_days, baseline_days=cfg.baseline_days)
+        fleet = engine.load(cfg, eng, now=t, recent_days=lead_days)
         if f['node_id'] not in fleet.nodes:
             continue
-        found = [x for x in detectors.detect(fleet, lead_days, cfg.baseline_days) if x.node_id == f['node_id']]
+        found = [x for x in detectors.detect(fleet, lead_days, cfg.baseline_days, rules=cfg.rules, enabled=cfg.detectors)
+                 if x.node_id == f['node_id']]
         kinds = {x.kind for x in found}
         hit = bool(kinds & MATCH[f['component']])
         rows.append({'node': fleet.nodes[f['node_id']]['name'], 'component': f['component'], 'fault_at': t.isoformat() + 'Z',
@@ -42,10 +42,11 @@ def backtest(cfg, eng=None, days=180, lead_days=7):
         c = by_comp.setdefault(f['component'], {'faults': 0, 'hits': 0})
         c['faults'] += 1
         c['hits'] += hit
-    fleet = source.load(eng, recent_days=cfg.recent_days, baseline_days=cfg.baseline_days)
+    fleet = engine.load(cfg, eng)
     faulty = {f['node_id'] for f in probe.faults}
     healthy = [nid for nid in fleet.nodes if nid not in faulty]
-    flags = [x for x in detectors.detect(fleet, cfg.recent_days, cfg.baseline_days) if x.node_id in healthy]
+    flags = [x for x in detectors.detect(fleet, cfg.recent_days, cfg.baseline_days, rules=cfg.rules, enabled=cfg.detectors)
+             if x.node_id in healthy]
     total = sum(c['faults'] for c in by_comp.values())
     return {'faults_checked': total, 'hits': sum(c['hits'] for c in by_comp.values()),
             'hit_rate': round(sum(c['hits'] for c in by_comp.values()) / total, 3) if total else None,

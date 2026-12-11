@@ -50,7 +50,7 @@ jobs:
           python-version: "3.12"
       - run: pip install bandit==1.8.6 pip-audit==2.9.0
       - run: bandit -r edge_intelligence -ll -q
-      - run: pip-audit -r requirements.txt
+      - run: pip-audit -r requirements.txt -r requirements-ml.txt
 
   secrets:
     name: Secret scan (full history)
@@ -78,3 +78,16 @@ jobs:
           docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true -v "$PWD/ci:/data/reports" \
             -e EI_DATABASE_URL=sqlite:////data/reports/edgeshell.db edge-intelligence:ci run --no-narrative
           test -s ci/latest.md && grep -q '## Findings' ci/latest.md
+
+  image-arm64:
+    name: Container image for Raspberry Pi (arm64 build)
+    needs: [lint, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build for linux/arm64 (the Pi 4 and 5)
+        run: docker buildx build --platform linux/arm64 -f docker/Dockerfile -t edge-intelligence:arm64 --load .
+      - name: It starts on arm64
+        run: docker run --rm --platform linux/arm64 edge-intelligence:arm64 --version

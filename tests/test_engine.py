@@ -121,19 +121,23 @@ def llama(text_out):
 def test_a_grounded_narrative_is_used(cfg, fake):
     def write(body):
         facts = json.loads(body['messages'][1]['content'])
-        psu = next(f for f in facts['findings'] if f['node_name'] == 'psu' and f['kind'] == 'power')
+        psu = next(f for f in facts['evidence'] if f['node_name'] == 'psu' and f['kind'] == 'power')
         return ('<think>let me count</think>## Summary\npsu had %d under-voltage events in %d days; replace its supply.'
                 % (psu['evidence']['events_recent'], facts['period']['recent_days']))
     cfg.llm_url = fake(llama(write)).url
     rep = engine.run(cfg, now=NOW)
-    assert rep['narrative'].startswith('## Summary') and '<think>' not in rep['narrative']
-    assert 'psu had 5 under-voltage events in 7 days' in engine.markdown(rep)
+    assert rep['narrative'].startswith('psu had') and '<think>' not in rep['narrative']
+    md = engine.markdown(rep)
+    assert '## Summary\n\npsu had 5 under-voltage events in 7 days' in md
+    assert '## Act now' in md and '- **psu**: Supply too weak' in md and '## Watch' in md
 
 
 def test_a_narrative_that_invents_a_number_is_thrown_away(cfg, fake):
-    cfg.llm_url = fake(llama(lambda b: '## Summary\npsu had 17 under-voltage events at 3.9 V.')).url
+    fake_srv = fake(llama(lambda b: '## Summary\npsu had 17 under-voltage events at 3.9 V.'))
+    cfg.llm_url = fake_srv.url
     rep = engine.run(cfg, now=NOW)
     assert rep['narrative'] is None and '17' in rep['narrative_note'] and '3.9' in rep['narrative_note']
+    assert len(fake_srv.seen) == 2 and 'rejected' in fake_srv.seen[1]['body']['messages'][-1]['content']
 
 
 def test_grounding_allows_rounding_only():
@@ -189,3 +193,34 @@ def test_backtest_finds_the_power_fault_before_it_happened(cfg):
     res = evaluate.backtest(cfg, eng=source.engine(cfg.database_url), days=400)
     assert res['faults_checked'] == 1 and res['hits'] == 1 and res['by_component']['power']['hit_rate'] == 1.0
     assert res['faults'][0]['node'] == 'psu' and 'power' in res['faults'][0]['flags_before']
+
+
+def test_rambling_or_listing_text_is_not_shown():
+    assert narrator.usable('psu needs a new supply first; hot runs warm.', ['psu', 'hot']) is None
+    assert narrator.usable('- psu: replace the supply', ['psu']) == 'a list or formatting instead of a paragraph'
+    assert narrator.usable('**psu** first', ['psu']) == 'a list or formatting instead of a paragraph'
+    assert narrator.usable('psu ' + 'needs visit supply failing ' * 5, ['psu']) == 'it repeats itself'
+    assert narrator.usable('All nodes are fine.', ['psu']) == 'it names none of the flagged nodes'
+    assert narrator.usable('psu ' * 400, ['psu']) == 'too long'
+
+
+def test_detector_plugins_come_from_installed_entry_points(cfg, monkeypatch):
+    from importlib import metadata
+
+    from edge_intelligence.detectors import WARNING, Finding
+
+    def custom(fleet, recent_days, baseline_days, rules):
+        return [Finding(1, fleet.nodes[1]['name'], 'custom-check', WARNING, 0.6, 'a custom check', {'x': 1})]
+
+    class EP:
+        name = 'my_check'
+
+        def load(self):
+            return custom
+    monkeypatch.setattr(metadata, 'entry_points', lambda group=None: [EP()] if group == 'edge_intelligence.detectors' else [])
+    cfg.plugins = ['my_check']
+    rep = engine.run(cfg, now=NOW, narrate=False)
+    assert any(f['kind'] == 'custom-check' for f in rep['findings'])
+    cfg.plugins = ['not_installed']
+    with pytest.raises(SystemExit, match='not installed'):
+        engine.run(cfg, now=NOW, narrate=False)

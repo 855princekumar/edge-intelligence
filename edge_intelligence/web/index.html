@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>edge-intelligence</title>
+<link rel="icon" href="/logo.svg">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/logo.svg" alt="" width="30" height="30"><span>edge-intelligence</span></div>
+  <div class="meta" id="meta"></div>
+  <div class="actions">
+    <button id="setBtn" class="btn ghost" hidden>Settings</button>
+    <button id="htmlBtn" class="btn ghost" hidden>Download report</button>
+    <button id="runBtn" class="btn" hidden>Run now</button>
+    <button id="outBtn" class="btn ghost" hidden>Sign out</button>
+  </div>
+</header>
+
+<main>
+  <section id="signin" class="card narrow" hidden>
+    <h1>Sign in</h1>
+    <p class="muted">Enter the access token (<code>EI_API_TOKEN</code>). It stays in this browser tab only.</p>
+    <form id="signinForm">
+      <input id="token" type="password" autocomplete="off" placeholder="access token" required minlength="32">
+      <button class="btn" type="submit">Open the report</button>
+      <p id="signinMsg" class="err"></p>
+    </form>
+  </section>
+
+  <section id="settings" class="card" hidden>
+    <div class="row"><h2>Settings <span class="muted small">applied from the next run</span></h2>
+      <span><button id="setSave" class="btn">Save</button> <button id="setClose" class="btn ghost">Close</button></span></div>
+    <p id="setMsg" class="muted small"></p>
+    <div class="grid2">
+      <div><h3>Windows</h3><div id="setWindows"></div>
+        <h3>Detectors</h3><div id="setDetectors"></div>
+        <h3>Machine learning</h3><div id="setMl"></div>
+        <h3>Report</h3><div id="setReport"></div></div>
+      <div><h3>Rules</h3><div id="setRules" class="rules"></div></div>
+    </div>
+  </section>
+
+  <section id="app" hidden>
+    <div class="tiles" id="tiles"></div>
+    <div class="card" id="narrativeCard" hidden>
+      <h2>Report <span class="muted small">written by the local model, every number checked</span></h2>
+      <div id="narrative" class="narrative"></div>
+    </div>
+    <p id="narrativeNote" class="muted small"></p>
+    <div class="card">
+      <div class="row"><h2>Findings</h2>
+        <div class="filters" id="filters"></div></div>
+      <div class="table-wrap"><table id="findings"><thead><tr><th>Node</th><th>Severity</th><th>Kind</th><th>What</th><th>Evidence</th><th>Score</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="card">
+      <h2>Second opinion <span class="muted small">Kev, a local decision model</span></h2>
+      <p id="kevNote" class="muted small"></p>
+      <div class="table-wrap"><table id="kev"><thead><tr><th>Node</th><th>Supply failing</th><th>Overheating</th><th>Needs a visit</th><th>Health</th><th>Readings</th><th>Checks</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="card">
+      <h2>Data you can trust less <span class="muted small">when readings may be wrong (high) or late (medium)</span></h2>
+      <div class="table-wrap"><table id="windows"><thead><tr><th>Node</th><th>Risk</th><th>Cause</th><th>From</th><th>To</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+</main>
+<footer class="muted small">edge-intelligence, open source (MIT). Read only: it never changes your systems.</footer>
+</body>
+</html>
