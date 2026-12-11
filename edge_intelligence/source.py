@@ -85,6 +85,15 @@ def load(eng, now=None, recent_days=7, baseline_days=28):
             if t['node_id'] in f.nodes:
                 t.update(started_at=_naive(t['started_at']), hot_at=_naive(t['hot_at']), ended_at=_naive(t['ended_at']))
                 f.thermal.setdefault(t['node_id'], []).append({k: _num(v) for k, v in t.items()})
+        try:                                       # EdgeShell 1.23.0 and later: USB, serial and LAN changes
+            for e in _rows(c, 'SELECT node_id, bus, device, kind, count, at FROM peripheral_events '
+                              'WHERE at >= :s AND at < :e', s=start, e=now):
+                if e['node_id'] in f.nodes:
+                    f.peripherals.setdefault(e['node_id'], []).append(
+                        {'bus': e['bus'], 'device': e['device'], 'kind': e['kind'], 'count': int(e['count'] or 1),
+                         'at': _naive(e['at'])})
+        except Exception:                          # noqa: BLE001 - an older EdgeShell has no such table
+            c.rollback()
         f.faults = [dict(x, started_at=_naive(x['started_at']), created_at=_naive(x['created_at']))
                     for x in _rows(c, 'SELECT node_id, component, severity, started_at, created_at, undervoltage_hint '
                                       'FROM hw_faults')]
