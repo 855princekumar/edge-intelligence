@@ -1,5 +1,5 @@
 # edge-intelligence: small, non-root, no compilers in the final image.
-FROM python:3.12-slim AS build
+FROM python:3.13-slim AS build
 WORKDIR /src
 # ML=0 leaves the random forest out (a smaller image for small devices); correlations and clusters stay.
 ARG ML=1
@@ -10,7 +10,7 @@ RUN python -m venv /opt/venv \
  && if [ "$ML" = "1" ]; then /opt/venv/bin/pip install --no-cache-dir -r requirements-ml.txt; fi \
  && /opt/venv/bin/pip install --no-cache-dir --no-deps .
 
-FROM python:3.12-slim
+FROM python:3.13-slim
 RUN apt-get update -q && apt-get upgrade -y -q && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin ei \
  && mkdir -p /data/reports && chown -R ei:ei /data
