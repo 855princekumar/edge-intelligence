@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!pyproject.toml
+!README.md
+!edge_intelligence/
+**/__pycache__
+**/*.pyc

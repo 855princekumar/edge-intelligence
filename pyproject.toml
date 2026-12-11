@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "edge-intelligence"
+dynamic = ["version"]
+description = "The analytical engine of the edge fleet ecosystem: statistics, a local decision model and a local language model over an EdgeShell database, read only"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.11"
+dependencies = ["SQLAlchemy>=2.0.36,<3", "mysql-connector-python>=9.1.0"]
+
+[project.scripts]
+edge-intelligence = "edge_intelligence.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "edge_intelligence.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["edge_intelligence*"]

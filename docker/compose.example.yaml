@@ -1,0 +1,62 @@
+# edge-intelligence beside an EdgeShell stack. Add these services to the same
+# Compose project (or join its network), set the variables in .env, then:
+#   docker compose up -d edge-intelligence llm
+# Kev (the second opinion) is optional: docker compose --profile kev up -d kev
+#
+# Nothing here publishes a port: EdgeShell reaches edge-intelligence on the
+# internal network, edge-intelligence reaches the models the same way.
+
+services:
+  edge-intelligence:
+    build: { context: .., dockerfile: docker/Dockerfile }
+    image: edge-intelligence:local
+    restart: unless-stopped
+    environment:
+      # A READ-ONLY account on the data lake replica (docs/DEPLOY.md has the GRANT).
+      EI_DATABASE_URL: mysql+mysqlconnector://ei_reader:${EI_DB_PASSWORD:?set EI_DB_PASSWORD}@mariadb-lake:3306/edgeshell
+      EI_API_TOKEN: ${EI_API_TOKEN:?set EI_API_TOKEN (openssl rand -hex 32)}
+      EI_LLM_URL: http://llm:8080
+      EI_KEV_URL: ${EI_KEV_URL:-}
+      EI_KEV_API_KEY: ${EI_KEV_API_KEY:-}
+      EI_REPORT_HOUR_UTC: ${EI_REPORT_HOUR_UTC:-1}
+    volumes:
+      - ./data/intelligence:/data/reports
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 0.5
+
+  # Layer 2: llama.cpp's server with one small model, started for the nightly
+  # narrative; capped so the rest of the server keeps its headroom.
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server   # pin the digest you tested (docs/DEPLOY.md)
+    restart: unless-stopped
+    command: ["-m", "/models/model.gguf", "--host", "0.0.0.0", "--port", "8080", "-c", "8192", "-t", "2",
+              "--no-webui"]
+    volumes:
+      - ./data/models:/models:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 6g
+    cpus: 2
+
+  # Layer 3 (optional): Kev, an open decision model, on the CPU. Build it from
+  # docker/kev.Dockerfile; Kev-0.8B is the size that fits a CPU-only server.
+  kev:
+    profiles: [kev]
+    build: { context: .., dockerfile: docker/kev.Dockerfile }
+    image: kev-cpu:local
+    restart: unless-stopped
+    environment:
+      KEV_API_KEY: ${EI_KEV_API_KEY:?set EI_KEV_API_KEY}
+      KEV_DTYPE: bf16
+    volumes:
+      - ./data/kev-cache:/cache
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 6g
+    cpus: 2
