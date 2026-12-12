@@ -1,399 +1,600 @@
-"""The report as one self-contained HTML document: branded, printable to PDF,
-with inline SVG charts and no external files (it works offline and as an
-attachment). Every value from the data is escaped.
+"""The report: five A4 pages, one glance each, made to print (and to become the PDF, report_pdf.py).
 
-Sections: cover and credits, executive summary, data lineage (where every
-number comes from), fleet health, predictions, the nodes that need attention
-(charts), connecting the dots (machine learning), second opinion, product
-life cycle and failure modes, data you can trust less, method, rules and
-references, appendix.
+  1 At a glance          health of the fleet, ratios, response rate, what to act on now and the action
+  2 Fleet trends         day by day across the window, findings by kind and severity, the worst nodes
+  3 Nodes to act on      a day-by-day state map of the flagged nodes, and a card for each of the worst
+  4 Risk and data        product life cycle, failure modes, hours of data to trust less, what travels together
+  5 How it is made       the pipeline and the role of every part of the ecosystem, method, rules, acronyms
+
+Charts are inline SVG drawn in the style of Apache ECharts (palette, rounded bars, donut, heatmap):
+the report runs no script at all (it is served with a CSP that forbids scripts), works offline, as an
+attachment, and prints exactly as shown. Every value from the data is escaped.
 """
-from datetime import datetime
+import math
+from datetime import datetime, timedelta
 from html import escape
 
-from edge_intelligence import __version__
 
-C = {'ink': '#0f172a', 'mute': '#64748b', 'line': '#e2e8f0', 'brand': '#6d28d9', 'brand2': '#0ea5e9', 'bad': '#dc2626',
-     'warn': '#d97706', 'ok': '#16a34a', 'info': '#475569', 'soft': '#f1f5f9', 'es': '#1a56db', 'sh': '#0d9488',
-     'kev': '#059669', 'llm': '#0284c7', 'ei': '#7c3aed'}
-SEV = {'critical': C['bad'], 'warning': C['warn'], 'info': C['info']}
-
+# Apache ECharts' default palette, mapped to meanings
+C = {'ink': '#0f172a', 'mute': '#64748b', 'line': '#e5e7eb', 'soft': '#f8fafc', 'blue': '#5470c6', 'green': '#3ba272',
+     'yellow': '#fac858', 'red': '#ee6666', 'cyan': '#73c0de', 'orange': '#fc8452', 'purple': '#9a60b4',
+     'gray': '#a3a3a3', 'brand': '#4f46e5', 'brand2': '#0ea5e9', 'amber': '#f59e0b', 'crit': '#dc2626'}
+SEV = {'critical': C['crit'], 'warning': C['amber'], 'info': C['mute']}
+KIND = {'power': 'Power', 'power-trend': 'Supply trend', 'thermal': 'Heat', 'throttling': 'Throttling',
+        'availability': 'Uptime', 'reboots': 'Reboots', 'storage': 'Storage', 'peripheral': 'Peripheral',
+        'silent': 'Silent'}
+KIND_COLOR = {'power': C['red'], 'power-trend': C['orange'], 'thermal': C['orange'], 'throttling': C['yellow'],
+              'availability': C['blue'], 'reboots': C['purple'], 'storage': C['cyan'], 'peripheral': C['green'],
+              'silent': C['gray']}
+STATE = [('ok', 'Normal', '#bbf7d0'), ('partial', 'Partly down', '#fde68a'), ('hot', 'Hot (70 C+)', C['orange']),
+         ('uv', 'Under-voltage', C['purple']), ('down', 'Down', C['crit']), ('none', 'No data', '#e5e7eb')]
 ECOSYSTEM = [
-    ('EdgeShell', 'Fleet control plane: logs in to every node over SSH every 30 to 60 s and collects its readings '
-                  '(CPU, memory, disk, temperature, throttling, supply voltage), power events and thermal cycles, '
-                  'rolls them up by the hour, and keeps them in MariaDB with a data lake replica', C['es']),
-    ('SenseHive', 'Heartbeat hub: receives each node\'s signed MQTT heartbeat and last will, so a node is known to be '
-                  'alive even when SSH cannot reach it', C['sh']),
-    ('MQTT heartbeat agent', 'Runs on every node and sends the encrypted heartbeat SenseHive verifies', C['sh']),
-    ('edge-intelligence', 'This report: reads the data lake (read only) and runs the three layers below', C['ei']),
-    ('Layer 1: statistics and ML', 'Plain Python: rate tests, robust trends, correlations, clusters, and a random '
-                                   'forest trained on recorded faults. All the numbers in this report come from here', C['ei']),
-    ('Layer 2: local language model', 'llama.cpp running a small open model on the same server: writes the summary '
-                                      'paragraph only, and every number in it is checked', C['llm']),
-    ('Layer 3: Kev', 'An open decision model (Apache-2.0, by Jared Palmer): a calibrated second opinion on every node '
-                     'that showed any activity', C['kev']),
+    ('Heartbeat agent', 'On every node: an encrypted heartbeat and a signed last will', 'Node', C['green']),
+    ('EdgeShell', 'Fleet control plane: reads every node over SSH, rolls up by the hour, keeps the data lake',
+     'Collect', C['blue']),
+    ('SenseHive', 'Heartbeat hub: verifies every beat, on several brokers at once', 'Collect', C['green']),
+    ('Data lake', 'MariaDB replica: history that cannot be erased, read here with a read-only account',
+     'Store', C['cyan']),
+    ('edge-intelligence L1', 'Statistics and machine learning: every number in this report', 'Analyse', C['brand']),
+    ('edge-intelligence L2', 'Local language model (llama.cpp): the summary only, every number checked',
+     'Analyse', C['brand2']),
+    ('edge-intelligence L3', 'Kev: an independent second opinion on each node', 'Analyse', C['purple']),
+    ('host-guard', 'Guards the server: patches, advisories, encrypted off-site backups', 'Protect', C['red']),
+    ('StreamBridge', 'Site cameras through EdgeShell, for checks on the ground', 'Act', C['orange']),
 ]
+ACRONYMS = [('UV', 'Under-voltage: the supply fell below about 4.63 V'), ('PSU', 'Power supply unit'),
+            ('SSH', 'Secure shell: how EdgeShell reads each node'), ('MQTT', 'The messaging protocol of the heartbeat'),
+            ('VPN', 'Private network to the nodes (Tailscale)'), ('ELT', 'Extract, load, then transform in the database'),
+            ('MAD', 'Median absolute deviation: a spread that ignores outliers'),
+            ('ML', 'Machine learning'), ('LLM', 'Large language model, here a small local one'),
+            ('ROC AUC', 'How well a model ranks risky nodes above safe ones (0.5 chance, 1 perfect)'),
+            ('KPI', 'Key performance indicator'), ('SD', 'The memory card a node runs from'),
+            ('RTU', 'Remote terminal unit'), ('LAN', 'The local network at a site')]
 REFERENCES = [
-    ('Raspberry Pi documentation, vcgencmd get_throttled (under-voltage and throttling flags)',
+    ('Raspberry Pi, vcgencmd get_throttled (under-voltage and throttling flags)',
      'https://www.raspberrypi.com/documentation/computers/os.html'),
     ('Raspberry Pi Ltd, Cooling a Raspberry Pi device (white paper)',
      'https://pip.raspberrypi.com/documents/RP-003608-WP-Cooling-a-Raspberry-Pi-device.pdf'),
-    ('Raspberry Pi Ltd, Making a more resilient file system (white paper)',
-     'https://pip-assets.raspberrypi.com/categories/685-app-notes-guides-whitepapers/documents/'
-     'RP-003610-WP-3-Making%20a%20more%20resilient%20file%20system.pdf'),
     ('M. Zheng et al., Understanding the robustness of SSDs under power fault, FAST 2013',
      'https://www.ece.iastate.edu/~mai/docs/papers/2013_FAST_SSD.pdf'),
-    ('H.-W. Tseng, L. M. Grupp, S. Swanson, Underpowering NAND flash: profits and perils, DAC 2013',
-     'https://cseweb.ucsd.edu/~swanson/papers/DAC2013PowerFade.pdf'),
-    ('Modbus Organization, Modbus over Serial Line V1.02 (RTU framing and timing)',
-     'https://cars.uchicago.edu/software/epics/Modbus_over_serial_line_V1_02.pdf'),
-    ('H. Theil (1950) and P. K. Sen (1968): the median of pairwise slopes, a trend robust to outliers',
-     'https://en.wikipedia.org/wiki/Theil%E2%80%93Sen_estimator'),
-    ('C. Spearman (1904): rank correlation', 'https://en.wikipedia.org/wiki/Spearman%27s_rank_correlation_coefficient'),
-    ('P. J. Rousseeuw (1987), Silhouettes: choosing the number of clusters',
-     'https://doi.org/10.1016/0377-0427(87)90125-7'),
-    ('L. Breiman (2001), Random forests, Machine Learning 45', 'https://doi.org/10.1023/A:1010933404324'),
+    ('Modbus over Serial Line V1.02', 'https://cars.uchicago.edu/software/epics/Modbus_over_serial_line_V1_02.pdf'),
+    ('Theil (1950), Sen (1968): robust trend', 'https://en.wikipedia.org/wiki/Theil%E2%80%93Sen_estimator'),
+    ('Spearman (1904): rank correlation', 'https://en.wikipedia.org/wiki/Spearman%27s_rank_correlation_coefficient'),
+    ('Rousseeuw (1987): silhouettes', 'https://doi.org/10.1016/0377-0427(87)90125-7'),
+    ('L. Breiman (2001): random forests', 'https://doi.org/10.1023/A:1010933404324'),
     ('Kev, open decision models (Apache-2.0)', 'https://github.com/jaredpalmer/kev'),
-    ('llama.cpp, local inference (MIT)', 'https://github.com/ggml-org/llama.cpp'),
+    ('llama.cpp (MIT)', 'https://github.com/ggml-org/llama.cpp'),
 ]
 FAILURE_MODES = [
-    ('Power supply weak or failing', 'Values wrong or missing: USB serial adapters drop and come back, sensors on the '
-     'same supply read wrong, SD card writes can be damaged', 'under-voltage events, brief dips, sinking supply voltage',
-     {'power', 'power-trend'}),
-    ('Overheating and throttling', 'Values late or missing: polls time out, serial buffers overflow, timestamps drift',
-     'hot minutes, throttled minutes, peak temperature', {'thermal', 'throttling'}),
-    ('Storage filling or wearing', 'Logging stops when the disk is full; a worn card corrupts files',
-     'disk percent and its trend', {'storage'}),
-    ('Unstable node', 'Gaps in every series while it is down or restarting', 'uptime against its own normal, reboots',
-     {'availability', 'reboots', 'silent'}),
-    ('Peripheral dropping out', 'A meter or sensor stops answering: gaps, stale or repeated values',
-     'disconnects, timeouts, CRC errors per device', {'peripheral'}),
+    ('Power supply', 'Readings wrong or missing; SD writes can be damaged', {'power', 'power-trend'}),
+    ('Heat and throttling', 'Readings late or missing; timestamps drift', {'thermal', 'throttling'}),
+    ('Storage', 'Logging stops when full; a worn card corrupts files', {'storage'}),
+    ('Unstable node', 'Gaps in every series while down or restarting', {'availability', 'reboots', 'silent'}),
+    ('Peripheral', 'A meter stops answering: gaps, stale values', {'peripheral'}),
 ]
-LIFECYCLE = [('Power supply', {'power', 'power-trend'}), ('Thermal and board', {'thermal', 'throttling'}),
-             ('Storage', {'storage'}), ('Uptime', {'availability', 'reboots', 'silent'}), ('Peripherals', {'peripheral'})]
+FM_COLOR = [C['red'], C['amber'], C['cyan'], C['blue'], C['green']]
+LIFECYCLE = [('Power', {'power', 'power-trend'}), ('Heat', {'thermal', 'throttling'}), ('Storage', {'storage'}),
+             ('Uptime', {'availability', 'reboots', 'silent'}), ('Peripherals', {'peripheral'})]
+LEVEL = {'critical': 2, 'warning': 1}
 
 
 def e(v):
     return escape('' if v is None else str(v), quote=True)
 
 
-def _fmt_time(iso):
+def _when(iso, fmt='%d %b %Y %H:%M UTC'):
     try:
-        return datetime.fromisoformat(iso.replace('Z', '')).strftime('%d %b %Y %H:%M UTC')
-    except (ValueError, AttributeError):
-        return e(iso)
+        return datetime.fromisoformat(str(iso).rstrip('Z')).strftime(fmt)
+    except ValueError:
+        return str(iso)
 
 
-# ------------------------------------------------------------------ charts (inline SVG)
-def bar_chart(items, width=640, bar_h=22, color=C['brand']):
-    """items: [(label, value, color or None)]"""
+def _num(v, d=0):
+    if v is None:
+        return '-'
+    return ('{:,.%df}' % d).format(v)
+
+
+# ------------------------------------------------------------------ charts (SVG, ECharts style)
+def donut(parts, size=150, label='', sub=''):
+    """parts: [(name, value, color)]. A ring with the total in the middle."""
+    total = sum(v for _, v, _ in parts) or 1
+    r, w, cx = size / 2 - 12, 20, size / 2
+    out = ['<svg viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-label="%s">' % (size, size, size, size, e(label))]
+    a = -math.pi / 2
+    for _, v, col in parts:
+        if not v:
+            continue
+        b = a + 2 * math.pi * v / total
+        if v == total:
+            out.append('<circle cx="%s" cy="%s" r="%s" fill="none" stroke="%s" stroke-width="%d"/>' % (cx, cx, r, col, w))
+        else:
+            large = 1 if b - a > math.pi else 0
+            x1, y1, x2, y2 = cx + r * math.cos(a), cx + r * math.sin(a), cx + r * math.cos(b), cx + r * math.sin(b)
+            out.append('<path d="M%.2f %.2f A%.2f %.2f 0 %d 1 %.2f %.2f" fill="none" stroke="%s" stroke-width="%d"/>'
+                       % (x1, y1, r, r, large, x2, y2, col, w))
+        a = b
+    out.append('<text x="%s" y="%s" text-anchor="middle" font-size="26" font-weight="800" fill="%s">%s</text>'
+               % (cx, cx + 6, C['ink'], e(label)))
+    out.append('<text x="%s" y="%s" text-anchor="middle" font-size="10" fill="%s">%s</text></svg>'
+               % (cx, cx + 22, C['mute'], e(sub)))
+    return ''.join(out)
+
+
+def hbars(items, width=330, bar=13, gap=6, label_w=128, unit=''):
+    """items: [(label, value, color)] as horizontal bars, values at the end."""
     if not items:
-        return '<p class="muted">Nothing to chart.</p>'
+        return '<div class="empty">Nothing to show.</div>'
     top = max(v for _, v, _ in items) or 1
-    h = len(items) * (bar_h + 10) + 10
-    parts = ['<svg class="chart" viewBox="0 0 %d %d" width="100%%" role="img">' % (width, h)]
-    for i, (label, v, col) in enumerate(items):
-        y = 10 + i * (bar_h + 10)
-        w = max(2, (width - 260) * v / top)
-        parts.append('<text x="0" y="%d" font-size="13" fill="%s">%s</text>' % (y + 16, C['ink'], e(label)))
-        parts.append('<rect x="190" y="%d" width="%.1f" height="%d" rx="5" fill="%s"/>' % (y, w, bar_h, col or color))
-        parts.append('<text x="%.1f" y="%d" font-size="12.5" font-weight="700" fill="%s">%s</text>'
-                     % (196 + w, y + 16, C['ink'], e(v)))
-    parts.append('</svg>')
-    return ''.join(parts)
-
-
-def line_chart(values, recent_from, title, unit='', color=C['brand'], width=300, height=120, band=None):
-    pts = [(i, v) for i, v in enumerate(values) if v is not None]
-    if len(pts) < 2:
-        return '<div class="mini"><div class="mini-t">%s</div><p class="muted small">no data</p></div>' % e(title)
-    n = len(values)
-    lo, hi = min(v for _, v in pts), max(v for _, v in pts)
-    data_lo, data_hi = lo, hi                 # the labels show the data, not the padded axis
-    if band:
-        lo, hi = min(lo, band[0]), max(hi, band[1])
-    if hi == lo:
-        hi = lo + 1
-    pad = 8
-
-    def xy(i, v):
-        return pad + (width - 2 * pad) * i / (n - 1), height - pad - (height - 2 * pad) * (v - lo) / (hi - lo)
-    rx = xy(recent_from, lo)[0]
-    path = ' '.join(('M' if k == 0 else 'L') + '%.1f %.1f' % xy(i, v) for k, (i, v) in enumerate(pts))
-    last = pts[-1][1]
-    svg = ['<svg viewBox="0 0 %d %d" width="100%%" role="img" aria-label="%s">' % (width, height, e(title)),
-           '<rect x="%.1f" y="0" width="%.1f" height="%d" fill="%s" opacity="0.08"/>' % (rx, width - rx, height, color),
-           '<line x1="%.1f" x2="%.1f" y1="0" y2="%d" stroke="%s" stroke-dasharray="3 3" opacity="0.5"/>' % (rx, rx, height, color)]
-    if band:
-        y = xy(0, band[0])[1]
-        svg.append('<line x1="0" x2="%d" y1="%.1f" y2="%.1f" stroke="%s" stroke-dasharray="5 4"/>' % (width, y, y, C['bad']))
-    svg.append('<path d="%s" fill="none" stroke="%s" stroke-width="2.2" stroke-linejoin="round"/>' % (path, color))
-    svg.append('</svg>')
-    return ('<div class="mini"><div class="mini-t">%s <b>%s%s</b></div>%s<div class="mini-s">min %s, max %s%s</div></div>'
-            % (e(title), e(round(last, 2)), e(unit), ''.join(svg), e(round(data_lo, 2)), e(round(data_hi, 2)), e(unit)))
-
-
-def lineage_svg():
-    steps = [('Origin', 'Pi firmware flags, /proc,\nsensors over Modbus, USB, GPIO', C['es']),
-             ('Collect', 'EdgeShell over SSH every 30 to 60 s;\nheartbeats to SenseHive over MQTT', C['sh']),
-             ('Load', 'MariaDB: raw readings,\npower events, thermal cycles', C['es']),
-             ('Replicate', 'Data lake replica:\nhistory that cannot be erased', C['es']),
-             ('Transform', 'Hourly rollups in the database\n(ELT), read only from here on', C['ei']),
-             ('Analyse', 'Layer 1 statistics and ML,\nlayer 3 Kev, layer 2 the summary', C['ei']),
-             ('Report', 'This document, the web view,\nthe API and EdgeShell', C['llm'])]
-    w, bw, gap = 1040, 136, 14
-    out = ['<svg class="chart" viewBox="0 0 %d 150" width="100%%" role="img" aria-label="Data lineage">' % w]
-    for i, (t, sub, col) in enumerate(steps):
-        x = i * (bw + gap)
-        out.append('<rect x="%d" y="16" width="%d" height="118" rx="12" fill="%s" opacity="0.08" stroke="%s"/>' % (x, bw, col, col))
-        out.append('<circle cx="%d" cy="16" r="12" fill="%s"/><text x="%d" y="21" font-size="12" font-weight="800" '
-                   'fill="#fff" text-anchor="middle">%d</text>' % (x + 18, col, x + 18, i + 1))
-        out.append('<text x="%d" y="52" font-size="15" font-weight="800" fill="%s">%s</text>' % (x + 12, col, e(t)))
-        for k, line in enumerate(sub.split('\n')):
-            out.append('<text x="%d" y="%d" font-size="10.5" fill="%s">%s</text>' % (x + 12, 74 + k * 16, C['mute'], e(line)))
-        if i < len(steps) - 1:
-            out.append('<path d="M%d 75 L%d 75" stroke="%s" stroke-width="2" marker-end="url(#a)"/>'
-                       % (x + bw + 1, x + bw + gap - 1, C['mute']))
-    out.insert(1, '<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">'
-                  '<path d="M0 0L10 5L0 10z" fill="%s"/></marker></defs>' % C['mute'])
+    h = len(items) * (bar + gap) + 4
+    span = width - label_w - 46
+    out = ['<svg viewBox="0 0 %d %d" width="100%%" role="img">' % (width, h)]
+    for i, (lab, v, col) in enumerate(items):
+        y = i * (bar + gap) + 2
+        w = max(2, span * v / top)
+        out.append('<text x="0" y="%.1f" font-size="10" fill="%s">%s</text>' % (y + bar - 3, C['ink'], e(str(lab)[:22])))
+        out.append('<rect x="%d" y="%d" width="%.1f" height="%d" rx="3" fill="%s"/>' % (label_w, y, w, bar, col))
+        out.append('<text x="%.1f" y="%.1f" font-size="10" font-weight="700" fill="%s">%s%s</text>'
+                   % (label_w + w + 5, y + bar - 3, C['ink'], e(_num(v, 1 if isinstance(v, float) else 0)), e(unit)))
     out.append('</svg>')
     return ''.join(out)
 
 
-# ------------------------------------------------------------------ document
+def stacked(rows, segs, width=330, bar=15, gap=7, label_w=92):
+    """rows: [(label, {seg: n})]; segs: [(seg, name, color)]. Horizontal stacked bars with a legend."""
+    if not rows:
+        return '<div class="empty">No findings.</div>'
+    top = max(sum(r.values()) for _, r in rows) or 1
+    h = len(rows) * (bar + gap) + 24
+    span = width - label_w - 34
+    out = ['<svg viewBox="0 0 %d %d" width="100%%" role="img">' % (width, h)]
+    lx = label_w
+    for _, name, col in segs:
+        out.append('<rect x="%d" y="0" width="9" height="9" rx="2" fill="%s"/><text x="%d" y="8.5" font-size="9.5" fill="%s">%s</text>'
+                   % (lx, col, lx + 12, C['mute'], e(name)))
+        lx += 12 + 6 * len(name) + 12
+    for i, (lab, r) in enumerate(rows):
+        y = 18 + i * (bar + gap)
+        out.append('<text x="0" y="%.1f" font-size="10" fill="%s">%s</text>' % (y + bar - 4, C['ink'], e(lab)))
+        x = label_w
+        for seg, _, col in segs:
+            v = r.get(seg, 0)
+            if v:
+                w = span * v / top
+                out.append('<rect x="%.1f" y="%d" width="%.1f" height="%d" fill="%s"/>' % (x, y, w, bar, col))
+                x += w
+        out.append('<text x="%.1f" y="%.1f" font-size="10" font-weight="700" fill="%s">%d</text>'
+                   % (x + 4, y + bar - 4, C['ink'], sum(r.values())))
+    out.append('</svg>')
+    return ''.join(out)
+
+
+def lines(days, series, recent_from, width=700, height=160, ymax=None):
+    """days: labels; series: [(name, values, color)]. Lines with a soft area, the judged window shaded."""
+    n = len(days)
+    if not n:
+        return '<div class="empty">No data.</div>'
+    left, right, top, bottom = 34, 8, 22, 20
+    vals = [v for _, s, _ in series for v in s if v is not None]
+    hi = ymax or (max(vals) if vals else 1) or 1
+    pw, ph = width - left - right, height - top - bottom
+
+    def X(i):
+        return left + pw * (i / max(1, n - 1))
+
+    def Y(v):
+        return top + ph * (1 - v / hi)
+    out = ['<svg viewBox="0 0 %d %d" width="100%%" role="img">' % (width, height)]
+    if 0 <= recent_from < n:
+        out.append('<rect x="%.1f" y="%d" width="%.1f" height="%d" fill="%s" opacity="0.07"/>'
+                   % (X(recent_from), top, X(n - 1) - X(recent_from), ph, C['brand']))
+        out.append('<text x="%.1f" y="%d" font-size="9" fill="%s">judged period</text>' % (X(recent_from) + 4, top + 11, C['brand']))
+    for k in range(5):
+        v = hi * k / 4
+        out.append('<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" stroke="%s"/>' % (left, width - right, Y(v), Y(v), C['line']))
+        out.append('<text x="%d" y="%.1f" font-size="9" fill="%s" text-anchor="end">%s</text>' % (left - 4, Y(v) + 3, C['mute'], e(_num(v))))
+    for i in range(0, n, max(1, n // 7)):
+        out.append('<text x="%.1f" y="%d" font-size="9" fill="%s" text-anchor="middle">%s</text>' % (X(i), height - 5, C['mute'], e(days[i][5:])))
+    lx = left
+    for name, s, col in series:
+        pts = [(X(i), Y(v)) for i, v in enumerate(s) if v is not None]
+        if pts:
+            path = 'M' + ' L'.join('%.1f %.1f' % q for q in pts)
+            out.append('<path d="%s L%.1f %.1f L%.1f %.1f Z" fill="%s" opacity="0.10"/>' % (path, pts[-1][0], Y(0), pts[0][0], Y(0), col))
+            out.append('<path d="%s" fill="none" stroke="%s" stroke-width="2" stroke-linejoin="round"/>' % (path, col))
+        out.append('<rect x="%d" y="4" width="14" height="3" rx="1.5" fill="%s"/><text x="%d" y="9" font-size="9.5" fill="%s">%s</text>'
+                   % (lx, col, lx + 18, C['mute'], e(name)))
+        lx += 18 + int(5.4 * len(name)) + 16
+    out.append('</svg>')
+    return ''.join(out)
+
+
+def heatmap(rows, n_days, start_day, recent_from, width=700, label_w=150, cell_h=12):
+    """rows: [(label, [state per day])] as a day-by-day state map, the judged days outlined."""
+    colors = {k: c for k, _, c in STATE}
+    cw = (width - label_w - 4) / max(1, n_days)
+    h = len(rows) * (cell_h + 2) + 34
+    out = ['<svg viewBox="0 0 %d %d" width="100%%" role="img">' % (width, h)]
+    for d in range(0, n_days, max(1, n_days // 7)):
+        out.append('<text x="%.1f" y="10" font-size="9" fill="%s">%s</text>'
+                   % (label_w + d * cw, C['mute'], e((start_day + timedelta(days=d)).strftime('%d %b'))))
+    rx = label_w + recent_from * cw
+    out.append('<rect x="%.1f" y="14" width="%.1f" height="%d" fill="none" stroke="%s" stroke-width="1.5" rx="3"/>'
+               % (rx - 1, width - rx - 2, len(rows) * (cell_h + 2) + 2, C['brand']))
+    for i, (lab, states) in enumerate(rows):
+        y = 16 + i * (cell_h + 2)
+        out.append('<text x="0" y="%.1f" font-size="9.5" fill="%s">%s</text>' % (y + cell_h - 3, C['ink'], e(str(lab)[:26])))
+        for d, st in enumerate(states):
+            out.append('<rect x="%.1f" y="%d" width="%.1f" height="%d" rx="2" fill="%s"/>'
+                       % (label_w + d * cw, y, max(1, cw - 1.5), cell_h, colors[st]))
+    ly = 16 + len(rows) * (cell_h + 2) + 8
+    lx = label_w
+    for _, name, col in STATE:
+        out.append('<rect x="%d" y="%d" width="10" height="10" rx="2" fill="%s"/><text x="%d" y="%d" font-size="9.5" fill="%s">%s</text>'
+                   % (lx, ly, col, lx + 14, ly + 9, C['mute'], e(name)))
+        lx += 14 + int(5.3 * len(name)) + 14
+    out.append('</svg>')
+    return ''.join(out)
+
+
+def spark(values, color, width=150, height=30):
+    pts = [(i, v) for i, v in enumerate(values) if v is not None]
+    if len(pts) < 2:
+        return '<span class="note">no data</span>'
+    lo, hi = min(v for _, v in pts), max(v for _, v in pts)
+    hi = hi if hi > lo else lo + 1
+    n = len(values)
+    path = ' L'.join('%.1f %.1f' % (2 + (width - 4) * i / (n - 1), height - 3 - (height - 6) * (v - lo) / (hi - lo)) for i, v in pts)
+    return ('<svg viewBox="0 0 %d %d" width="%d" height="%d" role="img"><path d="M%s" fill="none" stroke="%s" stroke-width="1.8" '
+            'stroke-linejoin="round"/></svg>' % (width, height, width, height, path, color))
+
+
+def meter(label, pct, color, note=''):
+    v = 0.0 if pct is None else max(0.0, min(100.0, pct))
+    return ('<div class="meter"><div class="meter-h"><span>%s</span><b>%s%%</b></div><div class="meter-t"><div style="width:%.1f%%;background:%s">'
+            '</div></div><div class="meter-n">%s</div></div>' % (e(label), e(_num(pct, 1)), v, color, e(note)))
+
+
+def pipeline():
+    steps = [('Node', 'readings, peripherals,|heartbeat agent', C['green']),
+             ('Collect', 'EdgeShell (SSH),|SenseHive (MQTT)', C['blue']),
+             ('Store', 'MariaDB, hourly rollups,|data lake replica', C['cyan']),
+             ('Analyse', 'L1 statistics and ML,|L2 LLM, L3 Kev', C['brand']),
+             ('Report', 'this PDF, Insights,|API, web view', C['orange'])]
+    w, bw = 700, 124
+    gap = (w - bw * len(steps)) / (len(steps) - 1)
+    out = ['<svg viewBox="0 0 %d 90" width="100%%" role="img" aria-label="Pipeline"><defs><marker id="ar" viewBox="0 0 10 10" refX="8" '
+           'refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="%s"/></marker></defs>' % (w, C['mute'])]
+    for i, (name, txt, col) in enumerate(steps):
+        x = i * (bw + gap)
+        out.append('<rect x="%.1f" y="4" width="%d" height="78" rx="10" fill="%s" fill-opacity="0.08" stroke="%s"/>' % (x, bw, col, col))
+        out.append('<text x="%.1f" y="26" font-size="12.5" font-weight="800" fill="%s">%d  %s</text>' % (x + 10, col, i + 1, e(name)))
+        for j, ln in enumerate(txt.split('|')):
+            out.append('<text x="%.1f" y="%d" font-size="9.5" fill="%s">%s</text>' % (x + 10, 46 + j * 14, C['ink'], e(ln)))
+        if i < len(steps) - 1:
+            out.append('<path d="M%.1f 43 L%.1f 43" stroke="%s" stroke-width="1.6" marker-end="url(#ar)"/>'
+                       % (x + bw + 2, x + bw + gap - 2, C['mute']))
+    out.append('</svg>')
+    return ''.join(out)
+
+
+# ------------------------------------------------------------------ helpers on the data
+def _key(f):
+    """The one number that says it, for a table cell."""
+    ev = f.get('evidence') or {}
+    k = f['kind']
+    if k == 'power' and 'events_recent' in ev:
+        return '%s UV events' % _num(ev['events_recent'])
+    if k == 'availability' and 'uptime_recent_percent' in ev:
+        return 'up %s%% (usually %s%%)' % (_num(ev['uptime_recent_percent'], 1), _num(ev.get('uptime_usual_percent'), 1))
+    if k == 'thermal' and 'hot_minutes_recent' in ev:
+        return '%s min at 70 C+' % _num(ev['hot_minutes_recent'])
+    if k == 'reboots' and 'reboots_recent' in ev:
+        return '%s reboots' % _num(ev['reboots_recent'])
+    if k == 'peripheral' and ev.get('device'):
+        return '%s %s: %s drop%s' % (ev.get('bus', ''), ev['device'], _num(ev.get('events_recent')), '' if ev.get('events_recent') == 1 else 's')
+    if k == 'throttling' and 'throttled_minutes_recent' in ev:
+        return '%s min throttled' % _num(ev['throttled_minutes_recent'])
+    return (f.get('title') or '').split(',')[0][:48]
+
+
+def _states(s):
+    up_s, uv_s, t_s = s.get('uptime') or [], s.get('under_voltage') or [], s.get('temp_max') or []
+    out = []
+    for i, up in enumerate(up_s):
+        uv = uv_s[i] if i < len(uv_s) else None
+        t = t_s[i] if i < len(t_s) else None
+        if up is None:
+            out.append('none')
+        elif up < 50:
+            out.append('down')
+        elif uv:
+            out.append('uv')
+        elif t is not None and t >= 70:
+            out.append('hot')
+        elif up < 95:
+            out.append('partial')
+        else:
+            out.append('ok')
+    return out
+
+
+def _level(fs):
+    return max(LEVEL.get(x['severity'], 0) for x in fs)
+
+
+# ------------------------------------------------------------------ the document
 def render(report):
     b = report.get('branding') or {}
     org = b.get('organisation') or ''
     title = b.get('title') or 'Fleet Intelligence Report'
     t, p = report['totals'], report['period']
+    ov = report.get('overview') or {}
+    cov = ov.get('coverage') or {}
     findings = report['findings']
     by_node = {}
     for f in findings:
         by_node.setdefault(f['node_name'], []).append(f)
+    rank = sorted(by_node, key=lambda n: (-_level(by_node[n]), -max(x['score'] for x in by_node[n]), n))
+    daily = report.get('fleet_daily') or []
+    recent_from = max(0, len(daily) - int(p.get('recent_days') or 7))
     h = []
     add = h.append
     add('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">')
-    add('<title>%s</title><style>%s</style></head><body>' % (e('EdgeShell ' + title), CSS))
-    # cover
-    add('<header class="cover"><div class="brandline"><span class="logo">ES</span><span>EdgeShell</span>'
-        '<span class="sep">/</span><span>edge-intelligence</span></div>')
-    add('<h1>%s</h1>' % e(title))
-    add('<div class="sub">%s%s Last %d days (%s) against the %d days before. Generated %s.</div>'
-        % (e(org) + ' · ' if org else '', 'Prepared for ' + e(b['prepared_for']) + '. ' if b.get('prepared_for') else '',
-           p['recent_days'], e(p['recent_from'][:10]) + ' to ' + e(p['to'][:10]), p['baseline_days'], _fmt_time(report['generated_at'])))
-    add('<div class="credits"><div class="credits-t">Powered by the Edge Fleet Ecosystem</div><div class="credit-grid">')
-    for name, role, col in ECOSYSTEM:
-        add('<div class="credit" style="border-color:%s"><b style="color:%s">%s</b><span>%s</span></div>' % (col, col, e(name), e(role)))
-    add('</div><div class="small muted">Source of this report: %s. Engine: %s.</div></div></header><main>'
-        % (e(report.get('source') or 'EdgeShell database'), e(report['engine'])))
-    # 1 summary
-    add('<section><h2><span class="n">1</span>Executive summary</h2><div class="kpis">')
-    for label, v, col in (('Nodes', t['nodes'], C['ink']), ('Need attention', t['nodes_flagged'], C['warn'] if t['nodes_flagged'] else C['ok']),
-                          ('Critical', t['critical'], C['bad'] if t['critical'] else C['ok']), ('Warnings', t['warning'], C['warn']),
-                          ('Second opinions', t['second_opinions'], C['kev']), ('Disputed', t['disputed'], C['warn'] if t['disputed'] else C['ok']),
-                          ('Data risk windows', len(report['data_risk_windows']), C['warn'] if report['data_risk_windows'] else C['ok'])):
-        add('<div class="kpi"><div class="v" style="color:%s">%s</div><div class="l">%s</div></div>' % (col, e(v), e(label)))
-    add('</div>')
+    add('<title>%s</title><style>%s</style></head><body>' % (e(title + ' | edge-intelligence'), CSS))
+
+    def head(n, name, sub=''):
+        add('<table class="ph"><tr><td class="ph-l"><span class="mark">ei</span> <b>edge-intelligence</b> <span class="pw">powered by EdgeShell</span>'
+            '</td><td class="ph-r">%s <span class="pg">%s</span></td></tr></table><h2>%s<span class="h2s">%s</span></h2>'
+            % (e(org), e(_when(report['generated_at'], '%d %b %Y')), e(name), e(sub)))
+
+    # ---- page 1: at a glance
+    act, watch = ov.get('act_now', 0), ov.get('watch', 0)
+    off, healthy = ov.get('offline', 0), ov.get('healthy', t['nodes'])
+    add('<section class="page">')
+    add('<div class="cover"><div class="brand"><span class="mark big">ei</span><div><div class="bt">edge-intelligence</div>'
+        '<div class="bs">powered by EdgeShell · Edge Fleet Ecosystem</div></div></div><h1>%s</h1>'
+        '<div class="meta">%s%sLast %d days, %s to %s, against the %d days before · generated %s</div></div>'
+        % (e(title), e(org) + ' · ' if org else '', 'Prepared for ' + e(b['prepared_for']) + ' · ' if b.get('prepared_for') else '',
+           p['recent_days'], e(p['recent_from'][:10]), e(p['to'][:10]), p['baseline_days'], e(_when(report['generated_at']))))
+    add('<div class="kpis">')
+    for label, v, col, note in (('Nodes', _num(t['nodes']), C['ink'], 'in the fleet'),
+                                ('Healthy', '%s%%' % _num(ov.get('healthy_pct')), C['green'], '%s nodes' % _num(healthy)),
+                                ('Act now', _num(act), C['crit'], 'critical'), ('Watch', _num(watch), C['amber'], 'warnings'),
+                                ('Offline all week', _num(off), C['mute'], 'never answered'),
+                                ('Response rate', '%s%%' % _num(cov.get('response_pct'), 1), C['blue'], 'polls answered'),
+                                ('Data at risk', '%s h' % _num(ov.get('risk_hours_total')), C['purple'], 'to trust less')):
+        add('<div class="kpi"><div class="kv" style="color:%s">%s</div><div class="kl">%s</div><div class="kn">%s</div></div>'
+            % (col, e(v), e(label), e(note)))
+    add('</div><div class="row"><div class="card c1"><div class="ct">Fleet health</div>')
+    parts = [('Healthy', healthy, C['green']), ('Watch', watch, C['amber']), ('Act now', act, C['crit']), ('Offline', off, C['gray'])]
+    add(donut(parts, size=128, label=_num(t['nodes']), sub='nodes'))
+    add('<div class="legend">%s</div></div>' % ''.join('<span><i style="background:%s"></i>%s <b>%s</b></span>' % (col, e(n), e(_num(v)))
+                                                       for n, v, col in parts))
+    sig = cov.get('by_signal_pct') or {}
+    add('<div class="card c2"><div class="ct">Ratios and response</div>')
+    add(meter('Response rate', cov.get('response_pct'), C['blue'], 'SSH %s%%, heartbeat only %s%%, VPN only %s%%'
+              % (_num(sig.get('ssh'), 1), _num(sig.get('heartbeat_only'), 1), _num(sig.get('vpn_only'), 1))))
+    add(meter('Data completeness', cov.get('completeness_pct'), C['cyan'], 'node-hours with readings'))
+    add(meter('Reporting in the last 24 h', cov.get('reporting_24h_pct'), C['green'],
+              '%s of %s nodes' % (_num(cov.get('reporting_24h')), _num(t['nodes']))))
+    add(meter('Flagged', ov.get('flag_ratio_pct'), C['amber'], 'act now or watch'))
+    add(meter('Critical', ov.get('critical_ratio_pct'), C['crit'], 'need action now'))
+    add('</div></div>')
+    add('<div class="lead">%s</div>' % e('%d node%s need action now and %d to watch; %d did not answer all week. Response rate %s%%.'
+                                         % (act, '' if act == 1 else 's', watch, off, _num(cov.get('response_pct'), 1))))
     if report.get('narrative'):
-        add('<div class="narr"><div class="tag">Written by the local language model from the facts below; every number '
-            'was checked against them. The lists that follow are authoritative.</div><p>%s</p></div>' % e(report['narrative']))
-    act = [f for f in findings if f['severity'] == 'critical']
-    watch = [f for f in findings if f['severity'] == 'warning']
-    add('<div class="two"><div><h3>Act now</h3>%s</div><div><h3>Watch</h3>%s</div></div>'
-        % (_list(act, 'Nothing critical.'), _list(watch, 'Nothing to watch.')))
+        add('<div class="narr"><span>Summary by the local language model; every number in it was checked</span>%s</div>'
+            % e(report['narrative']))
+    crit = [n for n in rank if _level(by_node[n]) == 2]
+    add('<div class="card"><div class="ct">Act now<span class="cts">%d node%s, worst first</span></div>' % (len(crit), '' if len(crit) == 1 else 's'))
+    if crit:
+        add('<table class="t"><thead><tr><th>Node</th><th>Issue</th><th>Evidence, last %d days</th><th>Action</th></tr></thead><tbody>'
+            % p['recent_days'])
+        for n in crit[:8]:
+            f = max((x for x in by_node[n] if x['severity'] == 'critical'), key=lambda x: x['score'])
+            add('<tr><td><b>%s</b></td><td><span class="pill" style="background:%s">%s</span></td><td>%s</td><td>%s</td></tr>'
+                % (e(n), KIND_COLOR.get(f['kind'], C['gray']), e(KIND.get(f['kind'], f['kind'])), e(_key(f)), e(f.get('action') or '')))
+        add('</tbody></table>')
+        if len(crit) > 8:
+            add('<div class="note">and %d more on page 3</div>' % (len(crit) - 8))
+    else:
+        add('<div class="empty">Nothing critical in this period.</div>')
+    add('</div>')
+    wl = [n for n in rank if _level(by_node[n]) == 1]
+    if wl:
+        add('<div class="card"><div class="ct">Watch list<span class="cts">%d nodes; the top ones</span></div><table class="t">' % len(wl))
+        for n in wl[:5]:
+            f = max(by_node[n], key=lambda x: (LEVEL.get(x['severity'], 0), x['score']))
+            add('<tr><td><b>%s</b></td><td><span class="pill" style="background:%s">%s</span></td><td>%s</td><td>%s</td></tr>'
+                % (e(n), KIND_COLOR.get(f['kind'], C['gray']), e(KIND.get(f['kind'], f['kind'])), e(_key(f)), e(f.get('action') or '')))
+        add('</table></div>')
     add('</section>')
-    # 2 lineage
-    add('<section><h2><span class="n">2</span>Where every number comes from</h2>%s' % lineage_svg())
-    add('<p class="muted">An ELT pipeline: readings are loaded as collected, kept in the data lake, and transformed '
-        'there (hourly rollups) before this engine reads them through a read-only account. Nothing in this report '
-        'was typed in by hand, and the engine cannot change any of it.</p></section>')
-    # 3 fleet health
+
+    # ---- page 2: fleet trends
+    add('<section class="page">')
+    head(2, 'Fleet trends', 'day by day across the window')
+    days = [d['day'] for d in daily]
+    add('<div class="card"><div class="ct">Nodes affected each day</div>%s</div>' % lines(
+        days, [('Under-voltage', [d['under_voltage'] for d in daily], C['purple']), ('Hot', [d['hot'] for d in daily], C['orange']),
+               ('Rebooted', [d['rebooted'] for d in daily], C['blue'])], recent_from, height=200))
+    add('<div class="card"><div class="ct">Response rate and share of nodes mostly down</div>%s</div>' % lines(
+        days, [('Response rate %', [d['response_pct'] for d in daily], C['green']),
+               ('Nodes mostly down %', [round(100 * d['mostly_down'] / d['reporting'], 1) if d['reporting'] else None
+                                        for d in daily], C['gray'])], recent_from, height=170, ymax=100))
     kinds = {}
     for f in findings:
-        kinds[f['kind']] = kinds.get(f['kind'], 0) + 1
-    sev_counts = [('Critical', t['critical'], C['bad']), ('Warning', t['warning'], C['warn']), ('Info', t['info'], C['info'])]
-    add('<section><h2><span class="n">3</span>Fleet health</h2><div class="two"><div><h3>Findings by kind</h3>%s</div>'
-        '<div><h3>By severity</h3>%s</div></div></section>'
-        % (bar_chart(sorted([(k, v, None) for k, v in kinds.items()], key=lambda x: -x[1])), bar_chart(sev_counts)))
-    # 4 predictions
-    add('<section><h2><span class="n">4</span>Predictions</h2>')
-    preds = [f for f in findings if f['kind'] in ('power-trend', 'storage') and
-             ('days_to_under_voltage' in f['evidence'] or 'days_to_95_percent' in f['evidence'])]
-    if preds:
-        add('<table><thead><tr><th>Node</th><th>What will happen</th><th>When</th><th>Rule</th></tr></thead><tbody>')
-        for f in preds:
-            days = f['evidence'].get('days_to_under_voltage', f['evidence'].get('days_to_95_percent'))
-            rule = ('Theil-Sen trend of the lowest supply voltage, last %s days' % report['rules'].get('trend_days')
-                    if f['kind'] == 'power-trend' else 'Theil-Sen trend of the disk, recent readings')
-            add('<tr><td><b>%s</b></td><td>%s</td><td>in about %s day(s)</td><td class="muted">%s</td></tr>'
-                % (e(f['node_name']), e(f['title']), e(round(days)), e(rule)))
-        add('</tbody></table>')
-    else:
-        add('<p class="muted">No trend reaches a limit within the horizon.</p>')
-    fo = (report.get('ml') or {}).get('forest') or {}
-    if fo.get('risk'):
-        add('<h3>Risk of a fault, learned from the faults on record (random forest)</h3>')
-        add('<p class="muted small">%d examples (%d faults), cross-validated ROC AUC %s ± %s over %d folds: <b>%s</b>. '
-            'Weighted most: %s.</p>' % (fo['examples'], fo['faults'], e(fo['roc_auc']), e(fo['roc_auc_spread']), fo['cv_folds'],
-                                        e(fo['trust']), e(', '.join(i['feature'] for i in fo['importance'][:3]))))
-        add(bar_chart([(r['node'], r['risk'], C['bad'] if r['risk'] >= 0.5 else C['warn'] if r['risk'] >= 0.25 else C['info'])
-                       for r in fo['risk'][:10]]))
-    elif fo.get('note'):
-        add('<p class="muted small">Random forest: %s.</p>' % e(fo['note']))
+        kinds.setdefault(f['kind'], {}).setdefault(f['severity'], 0)
+        kinds[f['kind']][f['severity']] += 1
+    add('<div class="row"><div class="card c2"><div class="ct">Findings by kind and severity</div>%s</div>' % stacked(
+        sorted(((KIND.get(k, k), v) for k, v in kinds.items()), key=lambda r: -sum(r[1].values())),
+        [('critical', 'Critical', C['crit']), ('warning', 'Warning', C['amber']), ('info', 'Info', C['gray'])]))
+    rb = sorted(((f['node_name'], (f.get('evidence') or {}).get('reboots_recent', 0)) for f in findings if f['kind'] == 'reboots'),
+                key=lambda x: -x[1])[:8]
+    add('<div class="card c2"><div class="ct">Most reboots<span class="cts">last %d days</span></div>%s</div></div>'
+        % (p['recent_days'], hbars([(n, v, C['purple']) for n, v in rb])))
+    uv = sorted(((f['node_name'], (f.get('evidence') or {}).get('events_recent', 0)) for f in findings if f['kind'] == 'power'),
+                key=lambda x: -x[1])[:8]
+    add('<div class="card"><div class="ct">Most under-voltage events<span class="cts">last %d days</span></div>%s</div>'
+        % (p['recent_days'], hbars([(n, v, C['red']) for n, v in uv], width=700, label_w=150)))
     add('</section>')
-    # 5 nodes
-    add('<section><h2><span class="n">5</span>The nodes that need attention</h2>')
-    add('<p class="muted small">Daily values over the whole window; the shaded part is the period judged. The red dashed '
-        'line on the voltage chart is the %s V under-voltage level.</p>' % e(report['rules'].get('volts_under')))
-    for name, s in report.get('series', {}).items():
-        add('<div class="node"><div class="node-h"><b>%s</b>%s</div>' % (e(name), ''.join(
-            '<span class="pill" style="color:%s">%s</span>' % (SEV[f['severity']], e(f['kind'])) for f in by_node.get(name, []))))
-        add('<ul class="reasons">%s</ul>' % ''.join('<li>%s <span class="muted">(%s)</span></li>' % (
-            e(f['title']), e(', '.join('%s %s' % (k.replace('_', ' '), v) for k, v in f['evidence'].items() if v is not None)))
-            for f in by_node.get(name, [])))
-        rf = s['recent_from_day']
-        vt = report['rules'].get('volts_under', 4.63)
-        add('<div class="minis">%s%s%s%s</div></div>' % (
-            line_chart(s['temp_max'], rf, 'Peak temperature', ' C', C['bad']),
-            line_chart(s['input_volts_min'], rf, 'Lowest supply voltage', ' V', C['es'], band=(vt, vt)) if any(
-                v is not None for v in s['input_volts_min']) else line_chart(s['under_voltage'], rf, 'Under-voltage minutes', '', C['es']),
-            line_chart(s['throttled'], rf, 'Throttled minutes', '', C['warn']),
-            line_chart(s['uptime'], rf, 'Up', ' %', C['ok'])))
-    if not report.get('series'):
-        add('<p>Every node behaved like its own normal.</p>')
-    add('</section>')
-    # 6 ML
-    m = report.get('ml') or {}
-    add('<section><h2><span class="n">6</span>Connecting the dots</h2>')
-    if m.get('enabled'):
-        cors = m.get('correlations') or []
-        add('<h3>What travels together</h3>')
-        add(('<ul>%s</ul>' % ''.join('<li>%s</li>' % e(c['reads']) for c in cors[:8])) if cors else
-            '<p class="muted">No strong link between the signals in this period.</p>')
-        add('<p class="muted small">Correlation is not cause: it shows where to look. Spearman rank correlation over every '
-            'node-day; links weaker than 0.4 are left out.</p>')
-        cl = m.get('clusters') or {}
-        add('<h3>Groups of nodes that behave alike</h3>')
-        if cl.get('groups'):
-            add('<p class="muted small">k-means on each node\'s profile, k = %s chosen by the silhouette score (%s, %s).</p>'
-                % (e(cl['k']), e(cl['silhouette']), e(cl['quality'])))
-            add('<table><thead><tr><th>Nodes</th><th>Size</th><th>What sets them apart</th></tr></thead><tbody>')
-            for g in cl['groups']:
-                add('<tr><td>%s</td><td>%d</td><td>%s</td></tr>' % (e(', '.join(g['nodes'][:12]) + (' ...' if len(g['nodes']) > 12 else '')),
-                                                                     g['size'], e(g['profile'])))
-            add('</tbody></table>')
+
+    # ---- page 3: nodes to act on
+    add('<section class="page">')
+    head(3, 'Nodes that need attention', 'state day by day, then the worst in detail')
+    series = report.get('series') or {}
+    rows = [(n, _states(series[n])) for n in rank if n in series][:22]
+    if rows:
+        n_days = len(rows[0][1])
+        start = datetime.fromisoformat(next(iter(series.values()))['start'].rstrip('Z'))
+        add('<div class="card"><div class="ct">Day-by-day state<span class="cts">the judged period is outlined</span></div>%s</div>'
+            % heatmap(rows, n_days, start, max(0, n_days - int(p['recent_days']))))
+    cards = []
+    for n in rank[:8]:
+        fs = sorted(by_node[n], key=lambda x: (-LEVEL.get(x['severity'], 0), -x['score']))
+        top = fs[0]
+        s = series.get(n) or {}
+        if top['kind'] in ('power', 'power-trend', 'throttling'):
+            metric = ('under_voltage', C['purple'], 'under-voltage minutes a day')
+        elif top['kind'] == 'thermal':
+            metric = ('temp_max', C['orange'], 'peak temperature a day')
         else:
-            add('<p class="muted">%s</p>' % e(cl.get('note') or 'Not enough nodes.'))
-    else:
-        add('<p class="muted">Switched off in the configuration.</p>')
+            metric = ('uptime', C['blue'], 'uptime % a day')
+        cards.append('<div class="ncard" style="border-left-color:%s"><div class="nh"><b>%s</b>%s</div><div class="nk">%s</div>'
+            '<div class="ns">%s<span>%s</span></div><div class="na">%s</div></div>'
+            % (SEV.get(top['severity'], C['mute']), e(n),
+               ''.join('<span class="pill sm" style="background:%s">%s</span>' % (KIND_COLOR.get(x['kind'], C['gray']), e(KIND.get(x['kind'], x['kind'])))
+                       for x in fs[:3]),
+               e(' · '.join(_key(x) for x in fs[:3])), spark(s.get(metric[0]) or [], metric[1]), e(metric[2]), e(top.get('action') or '')))
+    add('<table class="cards">%s</table>' % ''.join('<tr>%s</tr>' % ''.join('<td>%s</td>' % c for c in cards[i:i + 2])
+                                                   for i in range(0, len(cards), 2)))
+    if ov.get('offline_nodes'):
+        names = ov['offline_nodes']
+        add('<div class="card"><div class="ct">Offline all week<span class="cts">%d nodes never answered: retire them or check the site</span></div>'
+            '<div class="small">%s</div></div>' % (len(names), e(', '.join(names[:60]) + (' and %d more' % (len(names) - 60) if len(names) > 60 else ''))))
     add('</section>')
-    # 7 Kev
-    so = report['second_opinion']
-    add('<section><h2><span class="n">7</span>Second opinion</h2>')
-    if so['nodes']:
-        add('<table><thead><tr><th>Node</th><th>Supply failing</th><th>Overheating</th><th>Needs a visit</th><th>Health</th>'
-            '<th>Readings</th><th>Against the statistics</th></tr></thead><tbody>')
-        for name, v in so['nodes'].items():
-            a = v['answers']
-            checks = ', '.join('%s: %s%s' % (c['question'].replace('_', ' '), c['verdict'], ' (%s)' % c['by'] if c.get('by') else '')
-                               for c in v['checks']) or '-'
-            add('<tr><td><b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-                e(name), _p(a.get('supply_failing')), _p(a.get('overheating')), _p(a.get('needs_visit')),
-                e((a.get('health') or {}).get('label', '-')), e((a.get('data_trust') or {}).get('label', '-')), e(checks)))
-        add('</tbody></table><p class="muted small">Kev\'s probabilities are calibrated answers to fixed questions; it never '
-            'raises or clears a flag. Agree: both see it. Disputed: only one does, for a person to look at.</p>')
-    else:
-        add('<p class="muted">%s</p>' % e(so.get('note') or 'Not asked in this run.'))
-    add('</section>')
-    # 8 life cycle
-    add('<section><h2><span class="n">8</span>Product life cycle and what can break the data</h2>')
-    add('<table><thead><tr><th>Node</th>%s</tr></thead><tbody>' % ''.join('<th>%s</th>' % e(c) for c, _ in LIFECYCLE))
-    for name in sorted(by_node):
-        kinds_n = {f['kind']: f['severity'] for f in by_node[name]}
+
+    # ---- page 4: risk and data quality
+    add('<section class="page">')
+    head(4, 'Risk and data quality', 'what can break the data, and where to trust it less')
+    fm = [(name, len({f['node_name'] for f in findings if f['kind'] in group}), eff) for name, eff, group in FAILURE_MODES]
+    add('<div class="row"><div class="card c2"><div class="ct">Failure modes<span class="cts">nodes affected now</span></div>%s'
+        '<table class="t sm">%s</table></div>' % (
+            hbars([(n, v, FM_COLOR[i]) for i, (n, v, _) in enumerate(fm)], label_w=110),
+            ''.join('<tr><td><b>%s</b></td><td class="muted">%s</td></tr>' % (e(n), e(eff)) for n, _, eff in fm)))
+    rh = ov.get('risk_hours') or []
+    add('<div class="card c2"><div class="ct">Hours of data to trust less<span class="cts">by node</span></div>%s'
+        '<div class="note">Purple: power, values may be wrong. Amber: heat, values may be late. Each window is widened by 2 minutes.</div></div></div>'
+        % hbars([(r['node'], r['hours'], C['purple'] if r['high_hours'] >= r['hours'] / 2 else C['amber']) for r in rh[:10]], unit=' h'))
+    add('<div class="card"><div class="ct">Product life cycle<span class="cts">flagged nodes, worst first</span></div>')
+    add('<table class="t lc"><thead><tr><th>Node</th>%s</tr></thead><tbody>' % ''.join('<th>%s</th>' % e(x) for x, _ in LIFECYCLE))
+    for n in rank[:14]:
+        ks = {}
+        for f in by_node[n]:
+            ks[f['kind']] = max(ks.get(f['kind'], 0), LEVEL.get(f['severity'], 0))
         cells = []
-        for _, ks in LIFECYCLE:
-            sev = [kinds_n[k] for k in ks if k in kinds_n]
-            state = 'At risk' if 'critical' in sev else ('Watch' if sev else 'OK')
-            col = C['bad'] if state == 'At risk' else (C['warn'] if state == 'Watch' else C['ok'])
-            cells.append('<td><span class="dot" style="background:%s"></span>%s</td>' % (col, state))
-        add('<tr><td><b>%s</b></td>%s</tr>' % (e(name), ''.join(cells)))
-    add('</tbody></table><p class="muted small">Nodes not listed are OK on every line.</p>')
-    add('<h3>Failure modes</h3><table><thead><tr><th>What fails</th><th>What it does to the data</th><th>What we watch</th>'
-        '<th>Nodes now</th></tr></thead><tbody>')
-    for what, effect, signal, ks in FAILURE_MODES:
-        n = len({f['node_name'] for f in findings if f['kind'] in ks})
-        add('<tr><td><b>%s</b></td><td>%s</td><td class="muted">%s</td><td>%s</td></tr>' % (e(what), e(effect), e(signal), n))
-    add('</tbody></table></section>')
-    # 9 windows
-    add('<section><h2><span class="n">9</span>Data you can trust less</h2>')
-    if report['data_risk_windows']:
-        add('<table><thead><tr><th>Node</th><th>Risk</th><th>Cause</th><th>From</th><th>To</th></tr></thead><tbody>')
-        for w in report['data_risk_windows'][:60]:
-            add('<tr><td>%s</td><td><span class="pill" style="color:%s">%s</span></td><td>%s</td><td>%s</td><td>%s</td></tr>'
-                % (e(w['node']), C['bad'] if w['severity'] == 'high' else C['warn'], e(w['severity']), e(w['cause']),
-                   _fmt_time(w['start']), _fmt_time(w['end'])))
-        add('</tbody></table><p class="muted small">High: readings may be wrong (power). Medium: late or missing (heat). '
-            'Each window is widened by 2 minutes on both sides.</p>')
+        for _, group in LIFECYCLE:
+            lv = max([ks[k] for k in ks if k in group], default=-1)
+            col, word = (C['crit'], 'at risk') if lv == 2 else (C['amber'], 'watch') if lv >= 0 else ('#bbf7d0', 'ok')
+            cells.append('<td><i class="dot" style="background:%s"></i>%s</td>' % (col, word))
+        add('<tr><td><b>%s</b></td>%s</tr>' % (e(n), ''.join(cells)))
+    add('</tbody></table></div>')
+    ml = report.get('ml') or {}
+    cl = ml.get('clusters') or {}
+    add('<div class="row"><div class="card c2"><div class="ct">What travels together</div>')
+    cors = (ml.get('correlations') or [])[:4]
+    for c in cors:
+        add('<div class="cor"><b>%s</b> and <b>%s</b><span class="rho">%s</span>%s</div>'
+            % (e(c['a']), e(c['b']), e(_num(c['rho'], 2)), '<div class="note">Expected: %s</div>' % e(c['expected']) if c.get('expected') else ''))
+    if not cors:
+        add('<div class="empty">No strong link this period.</div>')
+    add('</div><div class="card c2"><div class="ct">Nodes that behave alike</div>')
+    if cl.get('groups'):
+        add('<div class="note">%s (silhouette %s)</div>' % (e(cl.get('quality', '')), e(_num(cl.get('silhouette'), 2))))
+        for g in cl['groups'][:4]:
+            add('<div class="cor"><b>%s node%s</b>: %s<div class="note">%s</div></div>'
+                % (e(g['size']), '' if g['size'] == 1 else 's', e(g['profile']),
+                   e(', '.join(g['nodes'][:4]) + (' ...' if g['size'] > 4 else ''))))
     else:
-        add('<p class="muted">No window in this period.</p>')
-    add('</section>')
-    # 10 method
-    add('<section><h2><span class="n">10</span>Method, rules and references</h2>')
-    add('<p>Each node is judged against its own recent past. Counts (under-voltage events, hot minutes, reboots, peripheral '
-        'errors) use an exact Poisson test of the recent count against the node\'s baseline rate; trends (supply voltage, '
-        'disk) use the Theil-Sen slope; uptime uses the median and median absolute deviation of its own daily uptime. A '
-        'detector with too little data stays silent.</p>')
-    add('<table class="rules"><thead><tr><th>Rule</th><th>Value</th></tr></thead><tbody>%s</tbody></table>'
-        % ''.join('<tr><td>%s</td><td>%s</td></tr>' % (e(k.replace('_', ' ')), e(v)) for k, v in sorted(report['rules'].items())))
-    add('<h3>References</h3><ol class="refs">%s</ol></section>'
-        % ''.join('<li>%s. <a href="%s">%s</a></li>' % (e(t_), e(u), e(u)) for t_, u in REFERENCES))
-    add('</main><footer>%s · edge-intelligence %s · part of the Edge Fleet Ecosystem with EdgeShell and SenseHive · '
-        'generated automatically, read only</footer></body></html>' % (e(org or 'EdgeShell'), e(__version__)))
+        add('<div class="empty">%s</div>' % e(cl.get('note') or 'Not enough nodes with data.'))
+    fo = ml.get('forest') or {}
+    add('<div class="note">Fault model: %s</div></div></div></section>' % e(
+        'ROC AUC %s on %s recorded faults' % (_num(fo['roc_auc'], 2), fo.get('faults')) if fo.get('roc_auc') is not None
+        else (fo.get('note') or 'trained with the daily report once faults are recorded on the Hardware page')))
+
+    # ---- page 5: how it is made
+    add('<section class="page">')
+    head(5, 'How this report is made', 'from the node to this page, and who does what')
+    add('<div class="card"><div class="ct">The pipeline<span class="cts">ELT: loaded as collected, transformed in the database, '
+        'read only here</span></div>%s</div>' % pipeline())
+    eco = ['<div class="eco-i" style="border-top-color:%s"><div class="eco-s" style="color:%s">%s</div><b>%s</b><span>%s</span></div>'
+           % (col, col, e(stage), e(name), e(role)) for name, role, stage, col in ECOSYSTEM]
+    add('<div class="card"><div class="ct">The Edge Fleet Ecosystem, end to end</div><table class="cards eco">%s</table></div>'
+        % ''.join('<tr>%s</tr>' % ''.join('<td>%s</td>' % c for c in eco[i:i + 3]) for i in range(0, len(eco), 3)))
+    add('<div class="row"><div class="card c2"><div class="ct">Method</div><div class="small">'
+        'Each node is judged against its own past: counts with an exact Poisson test, trends with the Theil-Sen slope, uptime with '
+        'the median and MAD. A detector with too little data stays silent. Throttling during under-voltage is counted as a power '
+        'problem. Machine learning: Spearman correlations, k-means chosen by silhouette, a random forest on recorded faults. The '
+        'language model writes the summary only; Kev gives an independent second opinion.</div>')
+    rules = report.get('rules') or {}
+    keep = ('volts_under', 'volts_weak', 'hot_minutes_warning', 'throttled_minutes_warning', 'reboots_warning',
+            'disk_warning', 'disk_critical', 'p_alert')
+    add('<table class="t sm">%s</table></div>' % ''.join('<tr><td>%s</td><td><b>%s</b></td></tr>' % (e(k.replace('_', ' ')), e(rules[k]))
+                                                     for k in keep if k in rules))
+    add('<div class="card c2"><div class="ct">Acronyms</div><table class="t sm">%s</table></div></div>'
+        % ''.join('<tr><td><b>%s</b></td><td>%s</td></tr>' % (e(a), e(d)) for a, d in ACRONYMS))
+    add('<div class="refs"><b>References</b> %s</div>' % ' '.join('<span>[%d] <a href="%s">%s</a></span>' % (i + 1, e(u), e(n))
+                                                              for i, (n, u) in enumerate(REFERENCES)))
+    add('<div class="foot">%s · source: %s · generated automatically, read only · part of the Edge Fleet Ecosystem</div>'
+        % (e(report['engine'] + ', powered by EdgeShell'), e(report.get('source') or 'EdgeShell database')))
+    add('</section></body></html>')
     return ''.join(h)
 
 
-def _list(fs, empty):
-    if not fs:
-        return '<p class="muted">%s</p>' % e(empty)
-    return '<ul>%s</ul>' % ''.join('<li><b>%s</b>: %s</li>' % (e(f['node_name']), e(f['title'])) for f in fs)
-
-
-def _p(v):
-    if v is None:
-        return '-'
-    col = C['bad'] if v >= 0.7 else (C['warn'] if v >= 0.4 else C['ok'])
-    return '<b style="color:%s">%.2f</b>' % (col, v)
-
-
 CSS = """
-*{box-sizing:border-box}body{margin:0;font:14px/1.55 Inter,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#0f172a;background:#f6f7fb}
-.cover{background:linear-gradient(120deg,#0b1020,#2e1065 55%,#082f49);color:#fff;padding:36px 48px 28px}
-.brandline{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.3px;color:#e9d5ff}
-.logo{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#7c3aed,#0ea5e9);color:#fff;font-size:13px}
-.sep{opacity:.5}h1{font-size:34px;margin:14px 0 4px;letter-spacing:-.5px}.sub{color:#cbd5e1}
-.credits{margin-top:22px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:14px 16px}
-.credits-t{font-size:11.5px;letter-spacing:1.6px;text-transform:uppercase;color:#c4b5fd;font-weight:800;margin-bottom:8px}
-.credit-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:8px;margin-bottom:8px}
-.credit{background:#fff;color:#334155;border-left:4px solid;border-radius:10px;padding:8px 10px;font-size:12px}
-.credit b{display:block;font-size:13px}.credits .small{color:#cbd5e1}
-main{max-width:1100px;margin:0 auto;padding:10px 24px 40px}
-section{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:20px 24px;margin:18px 0;break-inside:avoid-page}
-h2{margin:0 0 12px;font-size:20px;display:flex;align-items:center;gap:10px}h3{font-size:15px;margin:16px 0 6px}
-.n{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:#ede9fe;color:#6d28d9;font-size:14px}
-.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-bottom:12px}
-.kpi{border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px}.kpi .v{font-size:26px;font-weight:800}.kpi .l{color:#64748b;font-size:12px}
-.narr{background:#f5f3ff;border:1px solid #ddd6fe;border-radius:12px;padding:12px 14px;margin:10px 0}.narr p{margin:6px 0 0}
-.tag{font-size:11.5px;color:#6d28d9;font-weight:700}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:760px){.two{grid-template-columns:1fr}.cover{padding:24px}}
-table{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}
-th{color:#64748b;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}
-.muted{color:#64748b}.small{font-size:12px}.pill{display:inline-block;border:1px solid currentColor;border-radius:999px;padding:0 8px;font-size:11.5px;font-weight:700;margin-left:6px}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
-.node{border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin:10px 0;break-inside:avoid}.node-h{font-size:15px}
-.reasons{margin:6px 0 8px;padding-left:18px;font-size:13px}
-.minis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}@media(max-width:900px){.minis{grid-template-columns:repeat(2,1fr)}}
-.mini{border:1px solid #f1f5f9;border-radius:10px;padding:6px 8px}.mini-t{font-size:12px;color:#334155}.mini-s{font-size:11px;color:#94a3b8}
-.chart{max-width:100%}.refs li{margin:3px 0;font-size:12.5px}.refs a{color:#0369a1;word-break:break-all}
-.rules td:first-child{text-transform:none}footer{text-align:center;color:#94a3b8;font-size:12px;padding:20px}
-@media print{body{background:#fff}section{border:0;padding:8px 0}.cover{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+@page{size:A4;margin:10mm 10mm 12mm;@bottom-left{content:"edge-intelligence, powered by EdgeShell";font:7.5pt sans-serif;color:#94a3b8}
+@bottom-right{content:counter(page) " / " counter(pages);font:7.5pt sans-serif;color:#94a3b8}}
+*{box-sizing:border-box}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;font:9pt/1.38 Inter,"Segoe UI",Roboto,"DejaVu Sans",Helvetica,Arial,sans-serif;color:#0f172a;background:#eef0f5}
+.page{background:#fff;width:210mm;margin:12px auto;padding:10mm;page-break-after:always;break-after:page}
+.page:last-child{page-break-after:auto;break-after:auto}
+@media print{body{background:#fff}.page{margin:0;width:auto;padding:0}}
+.cover{background:linear-gradient(120deg,#0b1020,#312e81 60%,#0c4a6e);color:#fff;border-radius:12px;padding:14px 16px 12px;margin-bottom:8px}
+.brand{display:flex;align-items:center;gap:10px}.bt{font-weight:800;font-size:12pt}.bs{font-size:8pt;color:#c7d2fe}
+.mark{display:inline-block;vertical-align:middle;text-align:center;line-height:22px;width:22px;height:22px;border-radius:6px;background:#4f46e5;color:#fff;font-weight:800;font-size:9pt}
+.mark.big{width:34px;height:34px;line-height:34px;font-size:12pt;border-radius:9px;background:linear-gradient(135deg,#4f46e5,#0ea5e9)}
+h1{font-size:20pt;margin:8px 0 2px;letter-spacing:-.3px}.meta{font-size:8pt;color:#cbd5e1}
+.ph{width:100%;border-collapse:collapse;border-bottom:2px solid #4f46e5;margin-bottom:7px;font-size:8pt}
+.ph td{padding:0 0 4px}.ph-l{white-space:nowrap}.pw{color:#64748b}.ph-r{text-align:right;color:#64748b;white-space:nowrap}.pg{font-weight:700;color:#4f46e5}
+h2{font-size:14pt;margin:0 0 7px}.h2s{font-size:8.5pt;color:#64748b;font-weight:500;margin-left:8px}
+.kpis{display:flex;gap:5px;margin-bottom:7px}.kpi{flex:1;border:1px solid #e5e7eb;border-radius:9px;padding:6px 7px}
+.kv{font-size:15pt;font-weight:800;line-height:1.1}.kl{font-size:7.5pt;font-weight:700}.kn{font-size:7pt;color:#64748b}
+.row{display:flex;gap:7px}.c1{flex:0 0 35%;text-align:center}.c2{flex:1;min-width:0}
+.card{border:1px solid #e5e7eb;border-radius:11px;padding:8px 10px;margin-bottom:7px;break-inside:avoid;page-break-inside:avoid}
+.ct{font-weight:800;font-size:9.5pt;margin-bottom:4px}.cts{font-weight:500;color:#64748b;font-size:7.5pt;margin-left:6px}
+.legend{display:flex;flex-wrap:wrap;gap:3px 9px;justify-content:center;font-size:8pt}
+.legend i,.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:middle}
+.meter{margin:2px 0 5px}.meter-h{display:flex;justify-content:space-between;font-size:8pt}
+.meter-t{height:7px;background:#f1f5f9;border-radius:4px;overflow:hidden;margin:2px 0}.meter-t div{height:100%;border-radius:4px}
+.meter-n{font-size:7pt;color:#64748b}
+.lead{font-size:10.5pt;font-weight:700;margin:0 0 7px;padding:7px 10px;background:#eef2ff;border-left:4px solid #4f46e5;border-radius:6px}
+.narr{font-size:8.5pt;padding:6px 10px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;margin-bottom:7px}
+.narr span{display:block;font-size:7pt;color:#4f46e5;font-weight:700}
+.t{width:100%;border-collapse:collapse;font-size:8pt}
+.t th{text-align:left;color:#64748b;font-size:7pt;text-transform:uppercase;letter-spacing:.03em;padding:3px 5px;border-bottom:1px solid #e5e7eb}
+.t td{padding:3px 5px;border-bottom:1px solid #f1f5f9;vertical-align:top}.t.sm td{padding:2px 4px;font-size:7.5pt}
+.pill{display:inline-block;color:#fff;border-radius:999px;padding:0 7px;font-size:7pt;font-weight:700;white-space:nowrap}
+.pill.sm{font-size:6.5pt;margin-left:4px}
+.cards{width:100%;border-collapse:separate;border-spacing:0 5px;table-layout:fixed;margin:-5px 0 2px}
+.cards td{vertical-align:top;padding:0 3px}
+.ncard{border:1px solid #e5e7eb;border-left:4px solid;border-radius:9px;padding:5px 8px;break-inside:avoid;page-break-inside:avoid}
+.nh{font-size:9pt}.nk{font-size:8pt;margin:1px 0}.ns{display:flex;align-items:center;gap:6px;font-size:7pt;color:#64748b}
+.na{font-size:7.5pt;color:#4f46e5;font-weight:600}
+.cor{font-size:8pt;margin:3px 0}.rho{float:right;font-weight:800;color:#4f46e5}
+.note,.muted{color:#64748b;font-size:7pt}.small{font-size:8pt}.empty{color:#16a34a;font-size:8.5pt}
+.eco-i{border:1px solid #e5e7eb;border-top:3px solid;border-radius:8px;padding:4px 7px;font-size:7.5pt}
+.eco-i b{display:block;font-size:8.5pt}.eco-s{font-size:6.5pt;font-weight:800;text-transform:uppercase;letter-spacing:.06em}
+.refs{font-size:7pt;color:#64748b;line-height:1.4}.refs span{margin-right:6px}.refs a{color:#4f46e5;text-decoration:none}
+.foot{margin-top:5px;text-align:center;color:#94a3b8;font-size:7pt}
+.lc td{white-space:nowrap}
 """

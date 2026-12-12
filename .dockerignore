@@ -1,6 +1,7 @@
 *
 !requirements.txt
 !requirements-ml.txt
+!requirements-pdf.txt
 !pyproject.toml
 !README.md
 !edge_intelligence/

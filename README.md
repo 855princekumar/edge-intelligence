@@ -81,16 +81,25 @@ flowchart LR
 
 ## The report
 
-A self-contained, branded HTML report (prints to PDF): the ecosystem credited at the top with each part's role,
-the executive summary, where every number comes from (the ETL/ELT lineage), fleet health charts, predictions with
-the rules behind them, per-device charts, what travels together and which devices behave alike, the second
-opinion, the product life cycle and what can break the data, the time spans to trust less, and the method, every
-rule used and the references.
+Five A4 pages, one glance each, as a **PDF** (and the same pages as HTML), branded
+*edge-intelligence, powered by EdgeShell*. Charts are vector SVG in the style of Apache ECharts; the report runs
+no script and loads nothing from outside, so it prints and mails exactly as shown.
+
+| Page | At a glance |
+| --- | --- |
+| 1 | Healthy, watch, act now and **offline all week**; response rate by signal, data completeness, ratios; the nodes to act on with the evidence and a plain action for each; the watch list |
+| 2 | Fleet trends day by day (under-voltage, heat, reboots, response rate), findings by kind and severity, the worst nodes |
+| 3 | A day-by-day state map of the flagged nodes, a card with a sparkline for each of the worst, the nodes that never answered |
+| 4 | Failure modes, hours of data to trust less, the product life cycle per node, what travels together, nodes that behave alike |
+| 5 | The pipeline (ELT), the role of every part of the ecosystem, method, rules, acronyms, references |
 
 <p align="center">
-  <img src="docs/assets/report-cover.png" alt="The report's cover: branding, the ecosystem and each part's role, the executive summary" width="49%">
-  <img src="docs/assets/report-nodes.png" alt="Per-device charts: peak temperature, supply voltage, throttling, uptime" width="49%">
+  <img src="docs/assets/report-cover.png" alt="Page 1: fleet health, ratios and response, the nodes to act on and the action" width="49%">
+  <img src="docs/assets/report-nodes.png" alt="Page 3: the day-by-day state map and a card for each of the worst nodes" width="49%">
 </p>
+
+A sample made from a demo fleet (no real data): [docs/assets/sample-report.pdf](docs/assets/sample-report.pdf).
+The PDF is the `[pdf]` extra (WeasyPrint; the container image has it): `GET /v1/report/latest.pdf`.
 
 The web view (sign in with a token) shows the same, lets you change the rules, detectors, ML and branding in
 **Settings**, start a run, and download the report.
@@ -132,12 +141,12 @@ edge-intelligence run       # then open reports/latest.html in a browser; or: ed
 
 | Part | Memory | Measured |
 | --- | --- | --- |
-| Layer 1 | under 256 MB | 1.8 s for 6 devices over 35 days on 1 CPU |
+| Layer 1, statistics and ML | 375 MiB at 207 devices | **24.8 s on a Raspberry Pi 4** (4 GB, real device, 61 C peak, no throttling); 8.2 s on one laptop core; 207 devices over 35 days |
 | Layer 2, 0.5B / 1.5B model (4-bit) | 570 MB / 1.7 GB | the summary in 15 s / 26 to 34 s on 2 CPUs |
 | Layer 3, Kev-0.8B | 3.7 GB | about 6 s per device on 2 CPUs |
 
 Server or VPS: everything. Raspberry Pi 5 (8 GB): layer 1 with ML and a 1.5B model. Raspberry Pi 4 (4 GB):
-layer 1 with ML. Details and tiers: [docs/STANDALONE.md](docs/STANDALONE.md). No GPU and no paid API anywhere.
+layer 1 with ML (measured above, about 9 % of its memory). Details and tiers: [docs/STANDALONE.md](docs/STANDALONE.md). No GPU and no paid API anywhere.
 
 ## Make it yours
 
@@ -146,7 +155,11 @@ layer 1 with ML. Details and tiers: [docs/STANDALONE.md](docs/STANDALONE.md). No
 - **Extend** with your own detectors (installed as plugins), data sources, ML or report:
   [docs/EXTENDING.md](docs/EXTENDING.md).
 - **Prove it** on your own history: `edge-intelligence evaluate` replays every recorded fault and says how many
-  were flagged beforehand, and how many flags landed on devices that never failed.
+  were flagged beforehand, and how many flags landed on devices that never failed. It needs faults on record
+  (EdgeShell's Hardware page) and a few weeks of history: on a new fleet it says so instead of inventing a score.
+- **Pick a quiet time** for maintenance: `edge-intelligence quiet --types a,b --at 2 --tz +05:30` ranks the
+  devices of those types that are idle, cool, steadily online and power-clean at that hour, and says why every
+  other one was left out. Nothing runs on a device.
 
 ## Security
 

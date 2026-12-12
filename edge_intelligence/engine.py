@@ -5,7 +5,7 @@ import json
 import os
 from datetime import datetime, timedelta
 
-from edge_intelligence import __version__, detectors, files, kev, ml, narrator, source
+from edge_intelligence import __version__, detectors, files, kev, ml, narrator, overview, source
 
 GUARD = timedelta(minutes=2)          # as EdgeShell's data integrity windows
 
@@ -69,7 +69,7 @@ def load(cfg, eng=None, now=None, recent_days=None):
     return source.load(eng or source.engine(cfg.database_url), now=now, recent_days=rd, baseline_days=cfg.baseline_days)
 
 
-def series(fleet, findings, days, limit=12):
+def series(fleet, findings, days, limit=22):
     """Daily values for the flagged nodes (worst first), for the report's charts."""
     out, seen = {}, []
     for f in findings:
@@ -103,6 +103,7 @@ def run(cfg, eng=None, now=None, narrate=True, second_opinion=None):
         opinions, kev_note = {}, 'Kev is asked with the daily report' if cfg.kev_url else 'Kev is not set up (EI_KEV_URL)'
     checks = kev.reconcile(findings, opinions)
     names = {nid: n['name'] for nid, n in fleet.nodes.items()}
+    windows = risk_windows(fleet)
     report = {
         'engine': 'edge-intelligence %s' % __version__,
         'source': 'csv files' if cfg.data_dir else 'EdgeShell database',
@@ -116,11 +117,13 @@ def run(cfg, eng=None, now=None, narrate=True, second_opinion=None):
                    'info': sum(1 for f in findings if f.severity == detectors.INFO),
                    'second_opinions': len(opinions),
                    'disputed': sum(1 for v in checks.values() for c in v if c['verdict'] == 'disputed')},
-        'findings': [f.as_dict() for f in findings],
+        'findings': [dict(f.as_dict(), action=overview.ACTIONS.get(f.kind, '')) for f in findings],
         'second_opinion': {'model': 'kev' if opinions else None, 'note': kev_note,
                            'nodes': {names[nid]: {'answers': opinions[nid], 'checks': checks.get(nid, [])}
                                      for nid in sorted(opinions, key=lambda x: names[x])}},
-        'data_risk_windows': risk_windows(fleet),
+        'data_risk_windows': windows,
+        'overview': overview.summary(fleet, findings, windows),
+        'fleet_daily': overview.fleet_daily(fleet, cfg.baseline_days + cfg.recent_days),
         'ml': analysis,
         'series': series(fleet, findings, cfg.baseline_days + cfg.recent_days),
         'rules': dict(detectors.R),
@@ -197,4 +200,13 @@ def save(report, out_dir):
             fh.write(text)
         os.replace(tmp, path)
         paths.append(path)
+    from edge_intelligence import report_pdf
+    if report_pdf.available():                # the [pdf] extra: the same pages as a PDF
+        pdf = report_pdf.render(html)
+        for name in ('report-%s.pdf' % stamp, 'latest.pdf'):
+            path = os.path.join(out_dir, name)
+            with open(path + '.tmp', 'wb') as fh:
+                fh.write(pdf)
+            os.replace(path + '.tmp', path)
+            paths.append(path)
     return paths

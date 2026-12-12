@@ -4,6 +4,7 @@
   edge-intelligence evaluate [--days 180]             backtest against the recorded faults
   edge-intelligence serve                             the web view, the API, and runs on a schedule
   edge-intelligence check                             show the settings (no secrets) and test the source
+  edge-intelligence quiet --types a,b --at 2 --tz +05:30   nodes idle, cool and online at that hour (maintenance)
 """
 import argparse
 import hmac
@@ -15,7 +16,7 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from edge_intelligence import __version__, engine, evaluate, files, settings
+from edge_intelligence import __version__, engine, evaluate, files, quiet, settings
 from edge_intelligence.config import Config
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
@@ -94,7 +95,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(settings.current(self.server.cfg)))
         names = {'/v1/report/latest': ('latest.json', 'application/json'),
                  '/v1/report/latest.md': ('latest.md', 'text/markdown; charset=utf-8'),
-                 '/v1/report/latest.html': ('latest.html', 'text/html; charset=utf-8')}
+                 '/v1/report/latest.html': ('latest.html', 'text/html; charset=utf-8'),
+                 '/v1/report/latest.pdf': ('latest.pdf', 'application/pdf')}
         if path not in names:
             return self._send(404, '{"error": "not found"}')
         fname, ctype = names[path]
@@ -206,6 +208,24 @@ def cmd_serve(cfg, _args):
     srv.serve_forever()
 
 
+def cmd_quiet(cfg, args):
+    """Rank the nodes that are quiet at a local hour (see quiet.py); --json for the full answer."""
+    fleet = engine.load(cfg, recent_days=min(args.days, 30))
+    r = quiet.rank(fleet, types=args.types.split(',') if args.types else (), local_hour=args.at, hours=args.hours,
+                   tz=args.tz, days=args.days, rules=cfg.rules, enabled=cfg.detectors)
+    if args.json:
+        print(json.dumps(r, indent=1, default=str))
+        return 0
+    print('Quiet at %02d:00 %s for %d h (UTC hours %s), last %d days, types %s' % (
+        r['local_hour'], r['tz'], r['hours'], r['utc_hours'], r['days'], ', '.join(r['types']) or 'all'))
+    for x in r['eligible']:
+        print('  OK   %-40s cpu %5s%%  peak p90 %5s%%  temp %5s C  online %5s%%  days %d' % (
+            x['node'], x['cpu_median'], x['cpu_peak_p90'], x['temp_median'], x['online_pct'], x['days_seen']))
+    for x in r['left_out']:
+        print('  --   %-40s %s' % (x['node'], '; '.join(x['why_not'])))
+    return 0 if r['eligible'] else 1
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='edge-intelligence', description='The analytical engine of the edge fleet ecosystem')
     ap.add_argument('--version', action='version', version=__version__)
@@ -215,11 +235,18 @@ def main(argv=None):
     r.add_argument('--stdout', action='store_true')
     e = sub.add_parser('evaluate')
     e.add_argument('--days', type=int, default=180)
+    q = sub.add_parser('quiet')
+    q.add_argument('--types', default='', help='node types, comma separated (default: all)')
+    q.add_argument('--at', type=int, default=2, choices=range(24), metavar='HOUR', help='local hour, 0-23 (default 2)')
+    q.add_argument('--hours', type=int, default=1, choices=range(1, 9), metavar='N')
+    q.add_argument('--tz', default='UTC', help='UTC offset, e.g. +05:30')
+    q.add_argument('--days', type=int, default=14, choices=range(7, 57), metavar='DAYS')
+    q.add_argument('--json', action='store_true')
     sub.add_parser('serve')
     sub.add_parser('check')
     args = ap.parse_args(argv)
     cfg = Config.from_env()
-    return {'run': cmd_run, 'evaluate': cmd_evaluate, 'serve': cmd_serve, 'check': cmd_check}[args.cmd](cfg, args)
+    return {'run': cmd_run, 'evaluate': cmd_evaluate, 'serve': cmd_serve, 'check': cmd_check, 'quiet': cmd_quiet}[args.cmd](cfg, args)
 
 
 if __name__ == '__main__':
