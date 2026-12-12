@@ -26,6 +26,10 @@ from edge_intelligence import detectors
 
 SIGNALS = (('under_voltage', 'under-voltage minutes'), ('throttled', 'throttled minutes'), ('hot', 'hot minutes'),
            ('reboots', 'reboots'), ('down', 'minutes down'), ('temp_max', 'peak temperature'))
+# Links that are physics or bookkeeping, not discoveries: shown, but marked, so nobody reads them as insight.
+EXPECTED = {frozenset(('under_voltage', 'throttled')): "a Raspberry Pi's firmware slows the CPU while the supply is low",
+            frozenset(('hot', 'temp_max')): 'hot minutes are counted from the same temperature readings',
+            frozenset(('hot', 'throttled')): 'the firmware slows the CPU when the chip is hot'}
 FEATURES = ('uv_per_day', 'uv_events', 'volts_low', 'hot_per_day', 'throttled_per_day', 'temp_peak', 'reboots', 'down_pct',
             'disk_pct', 'peripheral_events')
 LABELS = {'uv_per_day': 'under-voltage minutes a day', 'uv_events': 'under-voltage events', 'volts_low': 'lowest supply voltage',
@@ -90,9 +94,14 @@ def correlations(fleet, days, min_rho=0.4, min_n=30):
                 continue
             z = abs(rho) * math.sqrt(len(pairs) - 1)          # large-sample test of rho = 0
             p = math.erfc(z / math.sqrt(2))
-            out.append({'a': la, 'b': lb, 'rho': round(rho, 3), 'n_node_days': len(pairs), 'p_value': p,
-                        'reads': '%s and %s %s (Spearman %.2f over %d node-days)' % (
-                            la, lb, 'rise together' if rho > 0 else 'move in opposite directions', rho, len(pairs))})
+            c = {'a': la, 'b': lb, 'rho': round(rho, 3), 'n_node_days': len(pairs), 'p_value': p,
+                 'reads': '%s and %s %s (Spearman %.2f over %d node-days)' % (
+                     la, lb, 'rise together' if rho > 0 else 'move in opposite directions', rho, len(pairs))}
+            why = EXPECTED.get(frozenset((a, b)))
+            if why and rho > 0:
+                c['expected'] = why
+                c['reads'] += '. Expected: ' + why
+            out.append(c)
     return sorted(out, key=lambda c: -abs(c['rho']))
 
 
@@ -185,12 +194,20 @@ def clusters(fleet, recent_days, fixed_k=0, min_nodes=8):
             continue
         traits = sorted(((centres[j][f], FEATURES[f]) for f in range(len(FEATURES))), key=lambda t: -abs(t[0]))
         marked = [('high ' if z > 0 else 'low ') + LABELS[name] for z, name in traits if abs(z) >= 0.8][:3]
-        mean = {FEATURES[f]: round(centres[j][f] * sd[f] + mu[f], 2) for f in range(len(FEATURES))}
+        mean = {FEATURES[f]: round(centres[j][f] * sd[f] + mu[f], 2) + 0.0 for f in range(len(FEATURES))}
         groups.append({'nodes': sorted(members), 'size': len(members),
                        'profile': ', '.join(marked) if marked else 'close to the fleet average', 'means': mean})
     groups.sort(key=lambda g: g['size'])
-    return {'k': k, 'silhouette': round(s, 3), 'groups': groups,
-            'quality': 'clear' if s >= 0.5 else ('fair' if s >= 0.25 else 'weak: the fleet is fairly uniform')}
+    out = {'k': k, 'silhouette': round(s, 3), 'groups': groups,
+           'quality': 'clear' if s >= 0.5 else ('fair' if s >= 0.25 else 'weak: the fleet is fairly uniform')}
+    # A high silhouette with one big group and a few tiny ones is outlier detection, not groups:
+    # say so, so the score is not read as "the fleet has k kinds of nodes".
+    small = [g for g in groups if g['size'] <= max(2, len(ids) // 50)]
+    if len(groups) - len(small) <= 1 and small:
+        apart = sum(g['size'] for g in small)
+        out['quality'] = 'outliers: one group holds the fleet; the %d node(s) set apart behave very differently' % apart
+        out['outliers'] = [n for g in small for n in g['nodes']]
+    return out
 
 
 # ------------------------------------------------------------------ random forest

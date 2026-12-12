@@ -119,6 +119,9 @@ def daily(rows, start, days):
             return max(v) if v else None
         out.append({'day': d, 'samples': s, 'up': tot('online'), 'reboots': tot('reboots'),
                     'hot': tot('temp_hot'), 'throttled': tot('throttled'), 'under_voltage': tot('under_voltage'),
+                    # throttling in hours without under-voltage: a Pi's firmware also slows the CPU when the
+                    # supply sags, so throttling during under-voltage is the power problem, counted there
+                    'throttled_alone': sum(max(0, (r.get('throttled') or 0) - (r.get('under_voltage') or 0)) for r in hrs),
                     'temp_max': hi('temp_max'), 'disk_max': hi('disk_max'), 'input_volts_min': lo('input_volts_min'),
                     'core_volts_min': lo('core_volts_min')})
     return out
@@ -238,14 +241,17 @@ def _thermal(nid, name, fleet, base, rec, rd, bd):
             out.append(Finding(nid, name, 'thermal', INFO, round(min(1.0, (rm - bm) / 15), 3),
                                'Running hotter: daily peak %.1f degrees C, usually %.1f' % (rm, bm),
                                {'daily_peak_median_recent': rm, 'daily_peak_median_baseline': bm}))
-    r_thr = sum(d['throttled'] for d in rp)
+    r_thr = sum(d.get('throttled_alone', d['throttled']) for d in rp)
     if r_thr:
-        b_thr = sum(d['throttled'] for d in bp)
+        b_thr = sum(d.get('throttled_alone', d['throttled']) for d in bp)
+        with_uv = sum(d['throttled'] for d in rp) - r_thr
         p, _, _ = rate_rise(r_thr, rd, b_thr, bd)
         out.append(Finding(nid, name, 'throttling', WARNING if r_thr >= R['throttled_minutes_warning'] or p < R['p_alert'] else INFO,
                            round(1 - p if p < R['p_alert'] else 0.4, 3),
-                           'The firmware slowed the CPU for %d min in %d days (readings may be late or missing)' % (r_thr, rd),
-                           {'throttled_minutes_recent': r_thr, 'throttled_minutes_baseline': b_thr, 'p_value': round(p, 5)}))
+                           'The firmware slowed the CPU for %d min in %d days without under-voltage '
+                           '(heat or load; readings may be late or missing)' % (r_thr, rd),
+                           {'throttled_minutes_recent': r_thr, 'throttled_minutes_baseline': b_thr, 'p_value': round(p, 5),
+                            'throttled_minutes_during_under_voltage': with_uv}))
     return out
 
 
