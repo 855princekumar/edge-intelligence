@@ -106,7 +106,7 @@ def call(url, token=None, data=None, ctype='application/json'):
 def test_the_web_view_is_served_with_a_strict_policy_and_no_data_without_the_token(server):
     _, base = server
     code, body, h = call(base + '/')
-    assert code == 200 and b'edge-intelligence' in body and b'<script src="/app.js"' in body
+    assert code == 200 and b'edge-intelligence' in body and b'<script src="app.js"' in body
     assert "script-src 'self'" in h['Content-Security-Policy'] and h['X-Frame-Options'] == 'DENY'
     code, body, _ = call(base + '/app.js')
     assert code == 200 and b'textContent' in body and b'innerHTML' not in body
