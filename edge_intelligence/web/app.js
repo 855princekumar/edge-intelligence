@@ -4,6 +4,9 @@
   const $ = (id) => document.getElementById(id);
   const KEY = 'ei-token';
   let report = null, filter = '';
+  // Behind a proxy that signs people in itself (EdgeShell's /intelligence/, administrators only),
+  // the token is added by the proxy and never reaches this page: no token screen, no sign-out.
+  let viaProxy = false;
 
   function token() { try { return sessionStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
   function setToken(t) { try { if (t) sessionStorage.setItem(KEY, t); else sessionStorage.removeItem(KEY); } catch (e) { /* private mode */ } }
@@ -14,8 +17,10 @@
 
   async function api(path, opts) {
     const o = Object.assign({ cache: 'no-store' }, opts || {});
-    o.headers = Object.assign({ Authorization: 'Bearer ' + token() }, (opts || {}).headers || {});
+    o.headers = Object.assign(viaProxy ? {} : { Authorization: 'Bearer ' + token() }, (opts || {}).headers || {});
+    if (viaProxy) delete o.headers.Authorization;
     const r = await fetch(path, o);
+    if (r.status === 401 && viaProxy) { $('meta').textContent = 'Signed out: open edge-intelligence again from EdgeShell.'; throw new Error('unauthorized'); }
     if (r.status === 401) { signOut('That token was not accepted.'); throw new Error('unauthorized'); }
     return r;
   }
@@ -28,7 +33,7 @@
   }
 
   async function load() {
-    const r = await api('/v1/report/latest');
+    const r = await api('v1/report/latest');
     if (r.status === 404) { $('meta').textContent = 'No report yet: the first run is on its way.'; return; }
     report = await r.json();
     $('signin').hidden = true; $('app').hidden = false; $('runBtn').hidden = false; $('outBtn').hidden = false;
@@ -114,7 +119,7 @@
     l.appendChild(i); parent.appendChild(l); return i;
   }
   async function openSettings() {
-    const r = await api('/v1/config'); const c = await r.json();
+    const r = await api('v1/config'); const c = await r.json();
     $('settings').hidden = false;
     $('setMsg').textContent = c.writable ? 'Saved to ' + c.path + '.' : 'Read only: set EI_CONFIG to a writable file to save from here.';
     $('setSave').disabled = !c.writable;
@@ -145,7 +150,7 @@
       else if (i.type === 'number') body[sec][key] = Number(i.value);
       else if (i.value.trim()) body[sec][key] = i.value.trim();
     });
-    const r = await api('/v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token() },
+    const r = await api('v1/config', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                         body: JSON.stringify(body) });
     const d = await r.json();
     $('setMsg').textContent = r.ok ? 'Saved. The next run uses it (or press Run now).' : (d.error || 'Not saved.');
@@ -162,18 +167,23 @@
     });
     $('outBtn').addEventListener('click', () => signOut(''));
     $('htmlBtn').addEventListener('click', async () => {        // the branded report, saved as a file
-      const r = await api('/v1/report/latest.html');
+      const r = await api('v1/report/latest.html');
       if (!r.ok) return;
       const a = el('a'); a.href = URL.createObjectURL(await r.blob());
       a.download = 'edgeshell-fleet-intelligence-' + (report ? report.generated_at.slice(0, 10) : 'report') + '.html';
       document.body.appendChild(a); a.click(); a.remove();
     });
     $('runBtn').addEventListener('click', async () => {
-      const r = await api('/v1/run', { method: 'POST' });
+      const r = await api('v1/run', { method: 'POST' });
       $('runBtn').textContent = r.status === 202 ? 'Running...' : 'Wait a minute';
       setTimeout(() => { $('runBtn').textContent = 'Run now'; load().catch(() => {}); }, 15000);
     });
-    if (token()) load().catch(() => {}); else signOut('');
-    setInterval(() => { if (token() && !$('app').hidden) load().catch(() => {}); }, 60000);
+    // Signed in by a proxy? A request without a token is then accepted (never otherwise).
+    fetch('v1/config', { cache: 'no-store', credentials: 'same-origin' }).then((r) => {
+      if (r.ok) { viaProxy = true; load().then(() => { $('outBtn').hidden = true; }).catch(() => {}); }
+      else if (token()) load().catch(() => {});
+      else signOut('');
+    }).catch(() => { if (token()) load().catch(() => {}); else signOut(''); });
+    setInterval(() => { if ((viaProxy || token()) && !$('app').hidden) load().catch(() => {}); }, 60000);
   });
 })();

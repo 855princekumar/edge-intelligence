@@ -90,3 +90,14 @@ def test_quiet_ranks_idle_nodes_and_says_why_others_are_left_out():
 def test_time_zone_parsing():
     assert quiet.parse_tz('+05:30') == 330 and quiet.parse_tz('-3') == -180 and quiet.parse_tz('UTC') == 0
     assert quiet.utc_hours(2, 1, 0) == [2] and quiet.utc_hours(23, 2, 0) == [0, 23]
+
+
+def test_the_web_view_works_under_a_path_prefix():
+    """EdgeShell serves it at /intelligence/: every URL in the page and its script is relative."""
+    import os
+    import re
+    web = os.path.join(os.path.dirname(quiet.__file__), 'web')
+    html = open(os.path.join(web, 'index.html'), encoding='utf-8').read()
+    js = open(os.path.join(web, 'app.js'), encoding='utf-8').read()
+    assert not re.search(r'(href|src)="/', html)
+    assert not re.search(r"""api\(['"]/""", js) and "fetch('/" not in js
