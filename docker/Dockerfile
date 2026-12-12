@@ -1,5 +1,5 @@
 # edge-intelligence: small, non-root, no compilers in the final image.
-FROM python:3.12-slim AS build
+FROM python:3.13-slim AS build
 WORKDIR /src
 # ML=0 leaves the random forest out (a smaller image for small devices); correlations and clusters stay.
 ARG ML=1
@@ -11,7 +11,7 @@ RUN python -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir -r requirements-pdf.txt \
  && /opt/venv/bin/pip install --no-cache-dir --no-deps .
 
-FROM python:3.12-slim
+FROM python:3.13-slim
 # Pango and fonts for the PDF report (WeasyPrint); nothing else.
 RUN apt-get update -q && apt-get upgrade -y -q \
  && apt-get install -y -q --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core \
