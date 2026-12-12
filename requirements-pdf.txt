@@ -1,0 +1,2 @@
+# The PDF report (WeasyPrint), pinned for the image
+weasyprint==70.0

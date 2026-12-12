@@ -48,13 +48,13 @@ batch is refused whole.
 
 ## Minimum specs (measured)
 
-Measured on an x86 laptop, with each part capped by Docker to the CPUs shown.
-A Raspberry Pi core is slower: expect several times the time on a Pi 4, less
-on a Pi 5. The Pi figures themselves are not measured yet.
+Layer 1 was measured on a real Raspberry Pi 4 (4 GB) with a fleet of 207 devices over 35 days: 24.8 s for the
+whole run (three runs: 24.8, 24.9, 24.9 s), 374 MiB at peak, the board at 61 C at most and never throttled. The
+other figures are from an x86 laptop, each part capped by Docker to the CPUs shown.
 
 | Part | Memory | Disk | Time measured | Needs |
 | --- | --- | --- | --- | --- |
-| Layer 1, statistics | under 256 MB (ran capped at 256 MB) | the package and its two database drivers | 1.8 s for 6 nodes over 35 days, 1 CPU | Python 3.11+ |
+| Layer 1, statistics | 375 MiB for 207 nodes (under 256 MB for a few dozen) | the package and its two database drivers | 24.8 s for 207 nodes over 35 days on a Raspberry Pi 4; 8.2 s on one laptop core | Python 3.11+ |
 | Layer 1, ML: correlations, clusters | the same | the same | seconds | standard library |
 | Layer 1, ML: random forest | more (scikit-learn and numpy) | scikit-learn and numpy | under a minute to train on 24 nodes and 8 faults | the `[ml]` extra |
 | Layer 2, 0.5B model, 4-bit | 570 MB resident | 0.5 GB | the summary in 15 s, 2 CPUs | llama.cpp |

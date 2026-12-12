@@ -95,7 +95,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(settings.current(self.server.cfg)))
         names = {'/v1/report/latest': ('latest.json', 'application/json'),
                  '/v1/report/latest.md': ('latest.md', 'text/markdown; charset=utf-8'),
-                 '/v1/report/latest.html': ('latest.html', 'text/html; charset=utf-8')}
+                 '/v1/report/latest.html': ('latest.html', 'text/html; charset=utf-8'),
+                 '/v1/report/latest.pdf': ('latest.pdf', 'application/pdf')}
         if path not in names:
             return self._send(404, '{"error": "not found"}')
         fname, ctype = names[path]
