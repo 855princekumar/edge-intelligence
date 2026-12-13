@@ -94,10 +94,24 @@ def load(eng, now=None, recent_days=7, baseline_days=28):
                          'at': _naive(e['at'])})
         except Exception:                          # noqa: BLE001 - an older EdgeShell has no such table
             c.rollback()
-        f.faults = [dict(x, started_at=_naive(x['started_at']), created_at=_naive(x['created_at']))
+        f.faults = [dict(x, started_at=_naive(x['started_at']), created_at=_naive(x['created_at']), detected=False)
                     for x in _rows(c, 'SELECT node_id, component, severity, started_at, created_at, undervoltage_hint '
                                       'FROM hw_faults')]
+        try:                                       # EdgeShell 1.25.0: swaps and a read-only root, recorded by the machine
+            for e in _rows(c, 'SELECT node_id, bus, kind, at FROM peripheral_events WHERE bus IN (:b, :s) '
+                              'AND kind IN (:r, :m, :ro) AND at < :e', b='board', s='storage', r='replaced', m='moved-in',
+                           ro='read-only', e=now):
+                f.faults.append(detected_fault(e['node_id'], e['bus'], e['kind'], _naive(e['at'])))
+        except Exception:                          # noqa: BLE001 - an older EdgeShell
+            c.rollback()
     return f
+
+
+def detected_fault(node_id, bus, kind, at):
+    """A fault the machine saw (EdgeShell 1.25.0 device events), not one a person recorded: a board or SD card
+    replaced, or the root file system gone read-only. Independent of the signals the detectors score."""
+    return {'node_id': node_id, 'component': 'storage' if bus == 'storage' else 'board', 'severity': 'normal',
+            'started_at': at, 'created_at': at, 'undervoltage_hint': None, 'detected': True, 'kind': kind}
 
 
 def _num(v):

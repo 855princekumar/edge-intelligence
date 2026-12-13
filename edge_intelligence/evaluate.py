@@ -38,7 +38,7 @@ def backtest(cfg, eng=None, days=180, lead_days=7):
         kinds = {x.kind for x in found}
         hit = bool(kinds & MATCH[f['component']])
         rows.append({'node': fleet.nodes[f['node_id']]['name'], 'component': f['component'], 'fault_at': t.isoformat() + 'Z',
-                     'hit': hit, 'flags_before': sorted(kinds)})
+                     'hit': hit, 'flags_before': sorted(kinds), 'source': 'detected' if f.get('detected') else 'recorded'})
         c = by_comp.setdefault(f['component'], {'faults': 0, 'hits': 0})
         c['faults'] += 1
         c['hits'] += hit
@@ -48,7 +48,16 @@ def backtest(cfg, eng=None, days=180, lead_days=7):
     flags = [x for x in detectors.detect(fleet, cfg.recent_days, cfg.baseline_days, rules=cfg.rules, enabled=cfg.detectors)
              if x.node_id in healthy]
     total = sum(c['faults'] for c in by_comp.values())
-    return {'faults_checked': total, 'hits': sum(c['hits'] for c in by_comp.values()),
+    by_source = {}
+    for r in rows:
+        s = by_source.setdefault(r['source'], {'faults': 0, 'hits': 0})
+        s['faults'] += 1
+        s['hits'] += r['hit']
+    for s in by_source.values():
+        s['hit_rate'] = round(s['hits'] / s['faults'], 3) if s['faults'] else None
+    note = None if total else ('No faults on record yet: record them on the Hardware page, or let EdgeShell 1.25.0 '
+                               'record board and SD card swaps and read-only roots; a score needs a few weeks of history.')
+    return {'faults_checked': total, 'hits': sum(c['hits'] for c in by_comp.values()), 'by_source': by_source, 'note': note,
             'hit_rate': round(sum(c['hits'] for c in by_comp.values()) / total, 3) if total else None,
             'by_component': {k: dict(v, hit_rate=round(v['hits'] / v['faults'], 3)) for k, v in by_comp.items()},
             'healthy_nodes': len(healthy), 'flags_on_healthy_nodes': len(flags),
