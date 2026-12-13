@@ -305,11 +305,25 @@ def _storage(nid, name, days, recent_from):
     return []
 
 
+# Device events that are a problem (EdgeShell 1.25.0 also records connect, recovered, moved, ...: context only).
+# An event without a kind (CSV files, older EdgeShell) counts, as before.
+PROBLEMS = {'disconnect', 'timeout', 'replug', 'renamed', 'swapped', 'error', 'crc', '', None}
+HARDWARE_BUSES = {'board', 'storage', 'network', 'os'}
+
+
 def _peripherals(nid, name, fleet, rd, bd):
-    """USB, serial, LAN or GPIO devices on the node: disconnects and errors coming more often (Poisson), per device."""
+    """USB, serial, LAN or GPIO devices on the node: disconnects and errors coming more often (Poisson), per device.
+    A root file system gone read-only (a failing SD card) is critical on its own."""
     out = []
     by_dev = {}
     for e in fleet.peripherals.get(nid, []):
+        if e['bus'] == 'storage' and e.get('kind') == 'read-only' and e['at'] >= fleet.split:
+            out.append(Finding(nid, name, 'storage', CRITICAL, 0.95,
+                               'The root file system went read-only: the SD card or disk is failing',
+                               {'device': e['device'], 'at': e['at'].isoformat() + 'Z'}))
+            continue
+        if e['bus'] in HARDWARE_BUSES or e.get('kind') not in PROBLEMS:
+            continue
         by_dev.setdefault((e['bus'], e['device']), []).append(e)
     for (bus, dev), evs in sorted(by_dev.items()):
         rec = sum(e['count'] for e in evs if e['at'] >= fleet.split)
@@ -320,7 +334,7 @@ def _peripherals(nid, name, fleet, rd, bd):
         if p < R['p_alert'] or rec >= R['peripheral_events_warning']:
             out.append(Finding(nid, name, 'peripheral', WARNING if p < R['p_alert'] else INFO,
                                round(1 - p if p < R['p_alert'] else 0.4, 3),
-                               '%s device %s: %d disconnect(s) or error(s) in %d days%s' % (
+                               '%s device %s: %d disconnect(s), re-plug(s) or error(s) in %d days%s' % (
                                    bus.upper(), dev, rec, rd, ', more than usual' if p < R['p_alert'] else ''),
                                {'bus': bus, 'device': dev, 'events_recent': rec, 'events_baseline': base,
                                 'p_value': round(p, 5), 'per_day_recent': round(r_rate, 2),
