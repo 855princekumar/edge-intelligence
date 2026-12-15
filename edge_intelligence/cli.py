@@ -1,6 +1,6 @@
 """edge-intelligence command line.
 
-  edge-intelligence run [--no-narrative] [--stdout]   one run: read, analyse, write the report
+  edge-intelligence run [--no-narrative] [--stdout] [--from D --to D]   one run (any period with --from/--to)
   edge-intelligence evaluate [--days 180]             backtest against the recorded faults
   edge-intelligence serve                             the web view, the API, and runs on a schedule
   edge-intelligence check                             show the settings (no secrets) and test the source
@@ -16,7 +16,7 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from edge_intelligence import __version__, engine, evaluate, files, quiet, settings
+from edge_intelligence import __version__, engine, evaluate, files, quiet, runs, settings
 from edge_intelligence.config import Config
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
@@ -28,12 +28,20 @@ RUN_GAP_S = 60
 
 def cmd_run(cfg, args):
     cfg.require_db()
-    report = engine.run(cfg, narrate=not args.no_narrative)
+    if args.date_from or args.date_to:                    # a chosen period (0.2.0), saved apart from latest.*
+        since, until, days = runs.parse(args.date_from, args.date_to)
+        report = engine.run(cfg, now=until, recent_days=days, narrate=not args.no_narrative)
+        if not args.stdout:
+            for p in engine.save_run(report, os.path.join(cfg.out_dir, 'range-%s-%s' % (args.date_from, args.date_to))):
+                print(p)
+    else:
+        report = engine.run(cfg, narrate=not args.no_narrative)
     if args.stdout:
         sys.stdout.write(engine.markdown(report))
     else:
-        for p in engine.save(report, cfg.out_dir):
-            print(p)
+        if not (args.date_from or args.date_to):
+            for p in engine.save(report, cfg.out_dir):
+                print(p)
     t = report['totals']
     print('%d nodes, %d flagged (%d critical, %d warning), %d disputed' % (
         t['nodes'], t['nodes_flagged'], t['critical'], t['warning'], t['disputed']), file=sys.stderr)
@@ -93,6 +101,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, '{"error": "unauthorized"}')
         if path == '/v1/config':
             return self._send(200, json.dumps(settings.current(self.server.cfg)))
+        if path == '/v1/runs':
+            return self._send(200, json.dumps({'runs': self.server.runs.list(), 'busy': self.server.runs.busy}))
+        if path.startswith('/v1/runs/'):
+            return self._run_get(path[len('/v1/runs/'):])
         names = {'/v1/report/latest': ('latest.json', 'application/json'),
                  '/v1/report/latest.md': ('latest.md', 'text/markdown; charset=utf-8'),
                  '/v1/report/latest.html': ('latest.html', 'text/html; charset=utf-8'),
@@ -115,6 +127,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._ingest()
         if path == '/v1/config':
             return self._config()
+        if path == '/v1/runs':
+            return self._run_start()
         if path == '/v1/run':
             if not self._token_ok(self.server.token):
                 return self._send(401, '{"error": "unauthorized"}')
@@ -124,6 +138,47 @@ class Handler(BaseHTTPRequestHandler):
             self.server.wake.set()
             return self._send(202, '{"ok": true, "message": "run started"}')
         return self._send(404, '{"error": "not found"}')
+
+    def _json_body(self, limit=64 * 1024):
+        try:
+            n = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            n = -1
+        if not 0 < n <= limit or 'application/json' not in (self.headers.get('Content-Type') or ''):
+            raise ValueError('send JSON, at most %d KB' % (limit // 1024))
+        body = json.loads(self.rfile.read(n).decode('utf-8'))
+        if not isinstance(body, dict):
+            raise ValueError('send a JSON object')
+        return body
+
+    def _run_start(self):
+        """A report for a chosen period (runs.py), started by hand: 202 with its id, then poll it."""
+        if not self._token_ok(self.server.token):
+            return self._send(401, '{"error": "unauthorized"}')
+        try:
+            body = self._json_body()
+            st = self.server.runs.start(body.get('from'), body.get('to'), by=body.get('by'),
+                                        narrate=body.get('narrate', True) is not False)
+        except runs.Busy as b:
+            return self._send(409, json.dumps({'error': 'a report is being generated already', 'run': str(b)}))
+        except (ValueError, UnicodeDecodeError) as e:
+            return self._send(400, json.dumps({'error': str(e)[:200]}))
+        return self._send(202, json.dumps(st))
+
+    def _run_get(self, rest):
+        rid, _, kind = rest.partition('/')
+        if not kind:
+            st = self.server.runs.get(rid)
+            return self._send(200, json.dumps(st)) if st else self._send(404, '{"error": "no such run"}')
+        if not kind.startswith('report.'):
+            return self._send(404, '{"error": "not found"}')
+        f = self.server.runs.file(rid, kind[len('report.'):])
+        if not f:
+            return self._send(404, '{"error": "not ready, or no such run"}')
+        csp = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; "
+               "form-action 'none'") if f[0].endswith('.html') else None
+        with open(f[0], 'rb') as fh:
+            return self._send(200, fh.read(), f[1], csp)
 
     def _config(self):
         if not self._token_ok(self.server.token):
@@ -176,6 +231,8 @@ def make_server(cfg, bind, port):
     srv = ThreadingHTTPServer((bind, port), Handler)
     srv.token, srv.out_dir, srv.cfg = cfg.api_token, cfg.out_dir, cfg
     srv.lock, srv.wake, srv.last_manual = threading.Lock(), threading.Event(), 0.0
+    srv.run_lock = threading.Lock()                        # one analysis at a time: scheduled or by hand
+    srv.runs = runs.Runs(cfg, srv.run_lock)
     return srv
 
 
@@ -196,7 +253,9 @@ def cmd_serve(cfg, _args):
             try:
                 with srv.lock:
                     pass                                  # wait for an ingest in progress to finish
-                engine.save(engine.run(cfg, narrate=narrate), cfg.out_dir)
+                with srv.run_lock:
+                    report = engine.run(cfg, narrate=narrate)
+                engine.save(report, cfg.out_dir)
                 if narrate:
                     last_narrated = now.date()
             except Exception as e:                        # noqa: BLE001 - keep serving the last report
@@ -233,6 +292,8 @@ def main(argv=None):
     r = sub.add_parser('run')
     r.add_argument('--no-narrative', action='store_true')
     r.add_argument('--stdout', action='store_true')
+    r.add_argument('--from', dest='date_from', help='a chosen period: first day, YYYY-MM-DD (UTC)')
+    r.add_argument('--to', dest='date_to', help='last day, included')
     e = sub.add_parser('evaluate')
     e.add_argument('--days', type=int, default=180)
     q = sub.add_parser('quiet')

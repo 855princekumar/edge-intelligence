@@ -1,6 +1,7 @@
 """One run: read, detect (layer 1), second opinion (Kev, layer 3), narrative
 (local model, layer 2), write the report. Each later layer is optional and
 never blocks the run: the statistics alone always make a complete report."""
+import copy
 import json
 import os
 from datetime import datetime, timedelta
@@ -88,16 +89,26 @@ def series(fleet, findings, days, limit=22):
     return out
 
 
-def run(cfg, eng=None, now=None, narrate=True, second_opinion=None):
-    """second_opinion: ask Kev (default: with the narrative, so once a day; about 6 s a node on 2 CPU cores)."""
+def run(cfg, eng=None, now=None, narrate=True, second_opinion=None, recent_days=None, progress=None):
+    """second_opinion: ask Kev (default: with the narrative, so once a day; about 6 s a node on 2 CPU cores).
+    now and recent_days (0.2.0): a report for any period, [now - recent_days, now), compared with the
+    baseline_days before it. progress(step, total, message) is called at each stage."""
     second_opinion = narrate if second_opinion is None else second_opinion
+    if recent_days and recent_days != cfg.recent_days:
+        cfg = copy.copy(cfg)
+        cfg.recent_days = int(recent_days)
+    step = progress or (lambda *a: None)
+    step(1, 6, 'Reading the fleet')
     fleet = load(cfg, eng, now)
+    step(2, 6, 'Detecting')
     findings = detectors.detect(fleet, cfg.recent_days, cfg.baseline_days, rules=cfg.rules, enabled=cfg.detectors,
                                 plugins=cfg.plugin_detectors())
     feats = {nid: features(fleet, nid, cfg.recent_days, cfg.baseline_days) for nid in fleet.nodes}
+    step(3, 6, 'Machine learning')
     analysis = ml.analyse(cfg, lambda t, rd: load(cfg, eng, now=t, recent_days=rd), fleet, heavy=narrate or bool(second_opinion))
     candidates = {nid: f for nid, f in feats.items() if active(f)}
     if second_opinion:
+        step(4, 6, 'Second opinion (Kev)')
         opinions, kev_note = kev.second_opinion(cfg, candidates)
     else:
         opinions, kev_note = {}, 'Kev is asked with the daily report' if cfg.kev_url else 'Kev is not set up (EI_KEV_URL)'
@@ -131,6 +142,7 @@ def run(cfg, eng=None, now=None, narrate=True, second_opinion=None):
         'narrative': None, 'narrative_note': None,
     }
     if narrate:
+        step(5, 6, 'Writing the summary')
         facts = {'period': report['period'], 'totals': report['totals'],
                  'nodes_to_act_on': [{'node': f.node_name, 'severity': f.severity, 'what': f.title} for f in findings
                                      if f.severity != detectors.INFO],
@@ -182,6 +194,24 @@ def markdown(report):
     for w in report['data_risk_windows']:
         lines.append('- **%s** %s (%s): %s to %s' % (w['node'], w['severity'], w['cause'], w['start'], w['end']))
     return '\n'.join(lines) + '\n'
+
+
+def save_run(report, run_dir):
+    """One report for a chosen period (0.2.0): report.json, .md, .html and .pdf in its own folder;
+    the scheduled latest.* stay as they are."""
+    os.makedirs(run_dir, exist_ok=True)
+    from edge_intelligence import report_html, report_pdf
+    html = report_html.render(report)
+    files_ = [('report.json', json.dumps(report, indent=1, default=str).encode('utf-8')),
+              ('report.md', markdown(report).encode('utf-8')), ('report.html', html.encode('utf-8'))]
+    if report_pdf.available():
+        files_.append(('report.pdf', report_pdf.render(html)))
+    for name, data in files_:
+        path = os.path.join(run_dir, name)
+        with open(path + '.tmp', 'wb') as fh:
+            fh.write(data)
+        os.replace(path + '.tmp', path)
+    return [os.path.join(run_dir, n) for n, _ in files_]
 
 
 def save(report, out_dir):

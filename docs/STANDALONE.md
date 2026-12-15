@@ -11,6 +11,7 @@ send a JSON POST can use it as its intelligence layer.
 | **CSV files** | `EI_DATA_DIR=/data/input` with `readings.csv` (and optionally `events.csv`, `peripherals.csv`, `faults.csv`) | Any system that can export: a historian, a SCADA export, a cron job |
 | **Push over HTTP** | `POST /v1/ingest` with `Authorization: Bearer $EI_INGEST_TOKEN`, a JSON list of readings | Loggers, Node-RED, scripts on the devices themselves |
 | **Read the results** | `GET /v1/report/latest` (JSON), `.md`, `.html` with `EI_API_TOKEN`, or the web view at `/` | Dashboards, tickets, mail, another system |
+| **Any period** | `POST /v1/runs {"from", "to"}`, then `GET /v1/runs/<id>` and `/v1/runs/<id>/report.pdf` (0.2.0) | A report for last month, a site visit, an audit |
 
 The ingest token can only add readings; the API token can only read and change
 settings. Neither can do the other's job.

@@ -101,6 +101,21 @@ no script and loads nothing from outside, so it prints and mails exactly as show
 A sample made from a demo fleet (no real data): [docs/assets/sample-report.pdf](docs/assets/sample-report.pdf).
 The PDF is the `[pdf]` extra (WeasyPrint; the container image has it): `GET /v1/report/latest.pdf`.
 
+**Any period, on demand (0.2.0).** The scheduled report covers the last `recent_days`. For any other period, pick
+the dates and start a run; it runs in the background with every layer (statistics, ML, Kev, the summary), compares
+the period with the `baseline_days` before it, and is kept (the last 20) so it can be opened again later:
+
+```bash
+curl -s -X POST $EI/v1/runs -H "Authorization: Bearer $EI_API_TOKEN" -H 'Content-Type: application/json'      -d '{"from": "2026-11-01", "to": "2026-11-30"}'          # 202 {"id": "...", "state": "queued", ...}
+curl -s $EI/v1/runs/<id> -H "Authorization: Bearer $EI_API_TOKEN"            # state, step 0 to 6, message
+curl -s $EI/v1/runs/<id>/report.pdf -H "Authorization: Bearer $EI_API_TOKEN" -o report.pdf   # also .json, .html, .md
+curl -s $EI/v1/runs -H "Authorization: Bearer $EI_API_TOKEN"                 # the kept runs, newest first
+```
+
+Dates are whole UTC days, `to` included, at most 366 days. One run at a time (409 while one is going; scheduled
+runs wait for it). On the command line: `edge-intelligence run --from 2026-11-01 --to 2026-11-30`. EdgeShell's
+**Insights** page uses this: From, To, **Generate**.
+
 The web view (sign in with a token) shows the same, lets you change the rules, detectors, ML and branding in
 **Settings**, start a run, and download the report.
 
