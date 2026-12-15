@@ -287,6 +287,9 @@ def _key(f):
         return '%s UV events' % _num(ev['events_recent'])
     if k == 'availability' and 'uptime_recent_percent' in ev:
         return 'up %s%% (usually %s%%)' % (_num(ev['uptime_recent_percent'], 1), _num(ev.get('uptime_usual_percent'), 1))
+    if k == 'storage' and ev.get('disk_percent') is not None:
+        return 'disk %.0f%% full' % ev['disk_percent'] + (', %.0f days to 95%%' % ev['days_to_95_percent']
+                                                       if ev.get('days_to_95_percent') is not None else '')
     if k == 'thermal' and 'hot_minutes_recent' in ev:
         return '%s min at 70 C+' % _num(ev['hot_minutes_recent'])
     if k == 'reboots' and 'reboots_recent' in ev:
@@ -321,6 +324,41 @@ def _states(s):
 
 def _level(fs):
     return max(LEVEL.get(x['severity'], 0) for x in fs)
+
+
+def cover(rank, by_node, groups, limit, level=None):
+    """Rows for a table: every node at the highest level first, then at least one node per group (kind of
+    problem) that has any finding, then the rest by rank, up to `limit`. Returns (rows, left_out). A storage
+    or peripheral warning is never pushed out by a dozen power findings that score higher (0.1.4)."""
+    pool = [n for n in rank if level is None or _level(by_node[n]) == level]
+    rows = [n for n in pool if _level(by_node[n]) == 2][:limit]
+    for group in groups:
+        if len(rows) >= limit:
+            break
+        if any(f['kind'] in group for n in rows for f in by_node[n]):
+            continue
+        first = next((n for n in pool if n not in rows and any(f['kind'] in group for f in by_node[n])), None)
+        if first:
+            rows.append(first)
+    for n in pool:
+        if len(rows) >= limit:
+            break
+        if n not in rows:
+            rows.append(n)
+    rows.sort(key=lambda n: rank.index(n))
+    return rows, [n for n in pool if n not in rows]
+
+
+def _value(fs):
+    """The figure for a life-cycle cell (disk percent, events, minutes, uptime), or ''."""
+    f = max(fs, key=lambda x: (LEVEL.get(x['severity'], 0), x['score']))
+    ev = f.get('evidence') or {}
+    for key, fmt in (('disk_percent', '%.0f%%'), ('events_recent', '%d ev'), ('hot_minutes_recent', '%d min'),
+                     ('throttled_minutes_recent', '%d min'), ('uptime_recent_percent', '%.0f%% up'),
+                     ('reboots_recent', '%d reboots')):
+        if ev.get(key) is not None:
+            return fmt % ev[key]
+    return ''
 
 
 # ------------------------------------------------------------------ the document
@@ -401,10 +439,13 @@ def render(report):
     else:
         add('<div class="empty">Nothing critical in this period.</div>')
     add('</div>')
-    wl = [n for n in rank if _level(by_node[n]) == 1]
+    kinds_all = sorted({f['kind'] for f in findings})
+    wl, _ = cover(rank, by_node, [{k} for k in kinds_all], 5, level=1)    # one per kind of problem first (0.1.4)
+    n_watch = sum(1 for n in rank if _level(by_node[n]) == 1)
     if wl:
-        add('<div class="card"><div class="ct">Watch list<span class="cts">%d nodes; the top ones</span></div><table class="t">' % len(wl))
-        for n in wl[:5]:
+        add('<div class="card"><div class="ct">Watch list<span class="cts">%d nodes; one of each kind of problem first'
+            '</span></div><table class="t">' % n_watch)
+        for n in wl:
             f = max(by_node[n], key=lambda x: (LEVEL.get(x['severity'], 0), x['score']))
             add('<tr><td><b>%s</b></td><td><span class="pill" style="background:%s">%s</span></td><td>%s</td><td>%s</td></tr>'
                 % (e(n), KIND_COLOR.get(f['kind'], C['gray']), e(KIND.get(f['kind'], f['kind'])), e(_key(f)), e(f.get('action') or '')))
@@ -481,24 +522,30 @@ def render(report):
     add('<div class="row"><div class="card c2"><div class="ct">Failure modes<span class="cts">nodes affected now</span></div>%s'
         '<table class="t sm">%s</table></div>' % (
             hbars([(n, v, FM_COLOR[i]) for i, (n, v, _) in enumerate(fm)], label_w=110),
-            ''.join('<tr><td><b>%s</b></td><td class="muted">%s</td></tr>' % (e(n), e(eff)) for n, _, eff in fm)))
+            ''.join('<tr><td><b>%s</b>: <span class="muted">%s</span></td></tr>' % (e(n), e(eff)) for n, _, eff in fm)))
     rh = ov.get('risk_hours') or []
     add('<div class="card c2"><div class="ct">Hours of data to trust less<span class="cts">by node</span></div>%s'
         '<div class="note">Purple: power, values may be wrong. Amber: heat, values may be late. Each window is widened by 2 minutes.</div></div></div>'
-        % hbars([(r['node'], r['hours'], C['purple'] if r['high_hours'] >= r['hours'] / 2 else C['amber']) for r in rh[:10]], unit=' h'))
-    add('<div class="card"><div class="ct">Product life cycle<span class="cts">flagged nodes, worst first</span></div>')
+        % hbars([(r['node'], r['hours'], C['purple'] if r['high_hours'] >= r['hours'] / 2 else C['amber']) for r in rh[:8]], unit=' h'))
+    lc_rows, lc_more = cover(rank, by_node, [g for _, g in LIFECYCLE], 14)
+    add('<div class="card"><div class="ct">Product life cycle<span class="cts">every node at risk, and every kind of problem '
+        'found; worst first</span></div>')
     add('<table class="t lc"><thead><tr><th>Node</th>%s</tr></thead><tbody>' % ''.join('<th>%s</th>' % e(x) for x, _ in LIFECYCLE))
-    for n in rank[:14]:
-        ks = {}
-        for f in by_node[n]:
-            ks[f['kind']] = max(ks.get(f['kind'], 0), LEVEL.get(f['severity'], 0))
+    for n in lc_rows:
         cells = []
         for _, group in LIFECYCLE:
-            lv = max([ks[k] for k in ks if k in group], default=-1)
+            fs = [f for f in by_node[n] if f['kind'] in group]
+            lv = max([LEVEL.get(f['severity'], 0) for f in fs], default=-1)
             col, word = (C['crit'], 'at risk') if lv == 2 else (C['amber'], 'watch') if lv >= 0 else ('#bbf7d0', 'ok')
-            cells.append('<td><i class="dot" style="background:%s"></i>%s</td>' % (col, word))
+            val = _value(fs) if fs else ''
+            cells.append('<td><i class="dot" style="background:%s"></i>%s%s</td>'
+                         % (col, word, ' <span class="muted">%s</span>' % e(val) if val else ''))
         add('<tr><td><b>%s</b></td>%s</tr>' % (e(n), ''.join(cells)))
-    add('</tbody></table></div>')
+    add('</tbody></table>')
+    if lc_more:
+        add('<div class="note">Also flagged: %s</div>' % e(', '.join(lc_more[:20]) + (' and %d more' % (len(lc_more) - 20)
+                                                                           if len(lc_more) > 20 else '')))
+    add('</div>')
     ml = report.get('ml') or {}
     cl = ml.get('clusters') or {}
     add('<div class="row"><div class="card c2"><div class="ct">What travels together</div>')
@@ -596,5 +643,5 @@ h2{font-size:14pt;margin:0 0 7px}.h2s{font-size:8.5pt;color:#64748b;font-weight:
 .eco-i b{display:block;font-size:8.5pt}.eco-s{font-size:6.5pt;font-weight:800;text-transform:uppercase;letter-spacing:.06em}
 .refs{font-size:7pt;color:#64748b;line-height:1.4}.refs span{margin-right:6px}.refs a{color:#4f46e5;text-decoration:none}
 .foot{margin-top:5px;text-align:center;color:#94a3b8;font-size:7pt}
-.lc td{white-space:nowrap}
+.lc td{white-space:nowrap;padding:2px 5px;font-size:7.5pt}
 """
