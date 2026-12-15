@@ -322,6 +322,11 @@ def _states(s):
     return out
 
 
+def _span(p):
+    """'all week' for the usual 7 days, else 'the whole period' (a chosen period, 0.2.0)."""
+    return 'all week' if int(p.get('recent_days') or 7) == 7 else 'the whole period'
+
+
 def _level(fs):
     return max(LEVEL.get(x['severity'], 0) for x in fs)
 
@@ -404,7 +409,7 @@ def render(report):
     for label, v, col, note in (('Nodes', _num(t['nodes']), C['ink'], 'in the fleet'),
                                 ('Healthy', '%s%%' % _num(ov.get('healthy_pct')), C['green'], '%s nodes' % _num(healthy)),
                                 ('Act now', _num(act), C['crit'], 'critical'), ('Watch', _num(watch), C['amber'], 'warnings'),
-                                ('Offline all week', _num(off), C['mute'], 'never answered'),
+                                ('Offline ' + _span(p), _num(off), C['mute'], 'never answered'),
                                 ('Response rate', '%s%%' % _num(cov.get('response_pct'), 1), C['blue'], 'polls answered'),
                                 ('Data at risk', '%s h' % _num(ov.get('risk_hours_total')), C['purple'], 'to trust less')):
         add('<div class="kpi"><div class="kv" style="color:%s">%s</div><div class="kl">%s</div><div class="kn">%s</div></div>'
@@ -424,7 +429,7 @@ def render(report):
     add(meter('Flagged', ov.get('flag_ratio_pct'), C['amber'], 'act now or watch'))
     add(meter('Critical', ov.get('critical_ratio_pct'), C['crit'], 'need action now'))
     add('</div></div>')
-    add('<div class="lead">%s</div>' % e('%d node%s need action now and %d to watch; %d did not answer all week. Response rate %s%%.'
+    add('<div class="lead">%s</div>' % e(('%d node%s need action now and %d to watch; %d did not answer ' + _span(p) + '. Response rate %s%%.')
                                          % (act, '' if act == 1 else 's', watch, off, _num(cov.get('response_pct'), 1))))
     if report.get('narrative'):
         add('<div class="narr"><span>Summary by the local language model; every number in it was checked</span>%s</div>'
@@ -516,8 +521,8 @@ def render(report):
                                                    for i in range(0, len(cards), 2)))
     if ov.get('offline_nodes'):
         names = ov['offline_nodes']
-        add('<div class="card"><div class="ct">Offline all week<span class="cts">%d nodes never answered: retire them or check the site</span></div>'
-            '<div class="small">%s</div></div>' % (len(names), e(', '.join(names[:60]) + (' and %d more' % (len(names) - 60) if len(names) > 60 else ''))))
+        add('<div class="card"><div class="ct">Offline %s<span class="cts">%d nodes never answered: retire them or check the site</span></div>'
+            '<div class="small">%s</div></div>' % (e(_span(report['period'])), len(names), e(', '.join(names[:60]) + (' and %d more' % (len(names) - 60) if len(names) > 60 else ''))))
     add('</section>')
 
     # ---- page 4: risk and data quality
