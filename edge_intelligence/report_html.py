@@ -331,15 +331,20 @@ def cover(rank, by_node, groups, limit, level=None):
     problem) that has any finding, then the rest by rank, up to `limit`. Returns (rows, left_out). A storage
     or peripheral warning is never pushed out by a dozen power findings that score higher (0.1.4)."""
     pool = [n for n in rank if level is None or _level(by_node[n]) == level]
-    rows = [n for n in pool if _level(by_node[n]) == 2][:limit]
+
+    def has(n, group):
+        return any(f['kind'] in group for f in by_node[n])
+    # one row for each kind of problem that only lower-ranked nodes show, reserved before the rest
+    top = [n for n in pool if _level(by_node[n]) == 2]
+    reps = []
     for group in groups:
-        if len(rows) >= limit:
-            break
-        if any(f['kind'] in group for n in rows for f in by_node[n]):
-            continue
-        first = next((n for n in pool if n not in rows and any(f['kind'] in group for f in by_node[n])), None)
-        if first:
-            rows.append(first)
+        if not any(has(n, group) for n in top):
+            first = next((n for n in pool if n not in reps and has(n, group)), None)
+            if first:
+                reps.append(first)
+    reps = reps[:limit]
+    rows = top[:limit - len(reps)] + [n for n in reps if n not in top[:limit - len(reps)]]
+    rows = rows[:limit]
     for n in pool:
         if len(rows) >= limit:
             break
