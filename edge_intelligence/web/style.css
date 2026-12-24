@@ -47,3 +47,9 @@ td:first-child { white-space: nowrap; font-weight: 600; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0; font-size: 13px; }
 .field input { width: 150px; margin: 0; padding: 6px 8px; } .field input[type=checkbox] { width: auto; }
 .rules .field span { text-transform: capitalize; }
+/* the security decisions page (0.3.0) */
+.pill.bad { color: var(--bad); } .pill.warn { color: var(--warn); }
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl th, .tbl td { text-align: left; vertical-align: top; padding: 8px 6px; border-top: 1px solid var(--line); }
+.tbl th { color: var(--mute); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; border-top: 0; }
+a.btn { text-decoration: none; display: inline-block; }

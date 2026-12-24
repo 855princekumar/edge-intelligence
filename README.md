@@ -186,6 +186,15 @@ layer 1 with ML (measured above, about 9 % of its memory). Details and tiers: [d
 - **Local:** no cloud, no paid API; the report has no script and is served under a policy that allows none.
 - **The container** runs as a non-root user, read only, with no capabilities. See [SECURITY.md](SECURITY.md).
 
+## The security loop (0.3.0)
+
+On a server with [host-guard](https://github.com/855princekumar/host-guard), every run reads host-guard's
+export: rules find what needs doing (with the evidence), the local language model recommends one action
+from a short list, and Kev decides. Only an alert, a ban of a public address and a hold on an update are
+ever taken without a person, and the last two only when Kev agrees; updates, backups and settings always
+wait for an administrator. Every decision, with its evidence and sources, is in an audit log and on the
+web view's Security page. [docs/SECURITY-LOOP.md](docs/SECURITY-LOOP.md).
+
 ## Part of the Edge Fleet Ecosystem
 
 | Part | Role |
