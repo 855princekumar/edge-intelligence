@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security decisions - edge-intelligence</title>
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="style.css">
+<script src="security.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="logo.svg" alt="" width="30" height="30"><span>edge-intelligence</span></div>
+  <div class="meta" id="meta">Security decisions</div>
+  <div class="actions"><a class="btn ghost" href="./">Fleet report</a></div>
+</header>
+<main>
+  <section class="card">
+    <h1>Security: host-guard reports, edge-intelligence recommends, Kev decides</h1>
+    <p class="muted">Every run reads host-guard's export, finds what needs doing with its evidence, recommends one action,
+      and asks Kev whether to take it. Only three kinds are ever taken without a person: <b>raise an alert</b> (always),
+      <b>ban an address</b> and <b>hold an update</b> (only when Kev agrees). Applying updates, backups and settings are
+      always left to an administrator. host-guard checks every action again before it runs it.</p>
+    <div class="tiles" id="tiles"></div>
+    <p class="small muted" id="src"></p>
+  </section>
+  <section class="card">
+    <h2>Open findings</h2>
+    <div id="findings" class="muted">Loading...</div>
+  </section>
+  <section class="card">
+    <h2>Decisions (audit log, newest first)</h2>
+    <div style="overflow-x:auto"><table class="tbl" id="log"><thead><tr><th>When</th><th>Finding</th><th>Evidence and source</th>
+      <th>Recommended</th><th>Kev</th><th>Verdict</th><th>Result</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</main>
+</body>
+</html>

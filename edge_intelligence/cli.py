@@ -21,7 +21,9 @@ from edge_intelligence.config import Config
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
 STATIC = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
-          '/style.css': ('style.css', 'text/css; charset=utf-8'), '/logo.svg': ('logo.svg', 'image/svg+xml')}
+          '/style.css': ('style.css', 'text/css; charset=utf-8'), '/logo.svg': ('logo.svg', 'image/svg+xml'),
+          '/security.html': ('security.html', 'text/html; charset=utf-8'),
+          '/security.js': ('security.js', 'text/javascript; charset=utf-8')}
 MAX_INGEST_BYTES = 2 * 1024 * 1024
 RUN_GAP_S = 60
 
@@ -103,6 +105,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(settings.current(self.server.cfg)))
         if path == '/v1/runs':
             return self._send(200, json.dumps({'runs': self.server.runs.list(), 'busy': self.server.runs.busy}))
+        if path == '/v1/security':                         # 0.3.0: the security loop's decisions (audit log)
+            from edge_intelligence import security
+            return self._send(200, json.dumps(security.audit(self.server.out_dir)))
         if path.startswith('/v1/runs/'):
             return self._run_get(path[len('/v1/runs/'):])
         names = {'/v1/report/latest': ('latest.json', 'application/json'),
@@ -260,6 +265,11 @@ def cmd_serve(cfg, _args):
                     last_narrated = now.date()
             except Exception as e:                        # noqa: BLE001 - keep serving the last report
                 print('run failed: %s' % type(e).__name__, file=sys.stderr)
+            try:                                          # 0.3.0: host-guard reports, we recommend, Kev decides
+                from edge_intelligence import security
+                security.run(cfg)
+            except Exception as e:                        # noqa: BLE001 - the fleet report never waits on it
+                print('security run failed: %s' % type(e).__name__, file=sys.stderr)
             srv.wake.wait(cfg.interval_min * 60)
             srv.wake.clear()
     threading.Thread(target=loop, daemon=True).start()
