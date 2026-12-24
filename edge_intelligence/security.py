@@ -263,9 +263,12 @@ def write_action(inbox, f, action):
     if action == 'raise_alert':
         body['severity'] = f['severity']
     tmp = os.path.join(inbox, '.%s.tmp' % body['id'])
-    with open(tmp, 'w', encoding='utf-8') as fh:
-        json.dump(body, fh)
-    os.replace(tmp, os.path.join(inbox, '%s.json' % body['id']))
+    try:
+        with open(tmp, 'w', encoding='utf-8') as fh:
+            json.dump(body, fh)
+        os.replace(tmp, os.path.join(inbox, '%s.json' % body['id']))
+    except OSError as e:
+        return 'not sent: host-guard inbox not writable (%s)' % type(e).__name__
     return 'sent to host-guard'
 
 
