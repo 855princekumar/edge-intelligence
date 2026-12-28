@@ -1,0 +1,59 @@
+name: Red team
+
+# edge-redteam against a disposable copy of edge-intelligence: the web pack (with this
+# repository's profile, ci/redteam.json) and the shared OWASP ZAP baseline. Each job starts its
+# own copy of the container image on 127.0.0.1:8077, reading a synthetic test database built
+# from tests/conftest.py (six made-up nodes, never real fleet data), with a random token made
+# for the run. edge-redteam is pinned by tag: a new edge-redteam release changes nothing here
+# until the pin is moved. See docs/SECURITY-TESTING.md.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  attack-packs:
+    name: edge-redteam web pack
+    uses: 855princekumar/edge-redteam/.github/workflows/attack-packs.yml@v0.2.0
+    with:
+      packs: web
+      target: http://127.0.0.1:8077
+      profile: ci/redteam.json
+      setup_command: |
+        python3 -m venv /tmp/ei-venv
+        /tmp/ei-venv/bin/pip install -q -r requirements.txt -r requirements-dev.txt
+        mkdir -p ci/data && chmod 777 ci/data
+        /tmp/ei-venv/bin/python -c "import sys; sys.path.insert(0, 'tests'); import conftest; conftest.build('ci/data/edgeshell.db')"
+      start_command: |
+        docker build -f docker/Dockerfile -t edge-intelligence:redteam .
+        docker run -d --name ei-redteam --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+          -p 127.0.0.1:8077:8077 -v "$PWD/ci/data:/data/reports" \
+          -e EI_DATABASE_URL=sqlite:////data/reports/edgeshell.db \
+          -e EI_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
+          edge-intelligence:redteam serve
+      health_url: http://127.0.0.1:8077/health
+      edge_redteam_ref: v0.2.0
+
+  zap:
+    name: Shared OWASP ZAP baseline
+    uses: 855princekumar/edge-redteam/.github/workflows/zap-baseline.yml@v0.2.0
+    with:
+      target_url: http://127.0.0.1:8077
+      setup_command: |
+        python3 -m venv /tmp/ei-venv
+        /tmp/ei-venv/bin/pip install -q -r requirements.txt -r requirements-dev.txt
+        mkdir -p ci/data && chmod 777 ci/data
+        /tmp/ei-venv/bin/python -c "import sys; sys.path.insert(0, 'tests'); import conftest; conftest.build('ci/data/edgeshell.db')"
+      start_command: |
+        docker build -f docker/Dockerfile -t edge-intelligence:redteam .
+        docker run -d --name ei-redteam --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+          -p 127.0.0.1:8077:8077 -v "$PWD/ci/data:/data/reports" \
+          -e EI_DATABASE_URL=sqlite:////data/reports/edgeshell.db \
+          -e EI_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
+          edge-intelligence:redteam serve
+      health_url: http://127.0.0.1:8077/health
+      edge_redteam_ref: v0.2.0

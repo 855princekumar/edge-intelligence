@@ -22,6 +22,12 @@ Expect a first answer within a few days.
 | Network | The server compose file publishes no port; the Pi one binds to localhost only (a TLS proxy or the VPN in front). HTTP calls go only to the model URLs you configure (http or https, checked). |
 | Container | Non-root user, read-only filesystem, all capabilities dropped, no-new-privileges. |
 
+## Security testing
+
+Every pull request runs edge-redteam's web pack and the shared OWASP ZAP baseline against a disposable
+copy of the app, and every version tag needs `docs/audits/X.Y.Z.md` with `Open confirmed findings: 0`.
+What is tested, the real results and the open findings: [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md).
+
 ## Supported versions
 
 The latest release.
