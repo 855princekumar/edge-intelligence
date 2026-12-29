@@ -7,4 +7,6 @@ __pycache__/
 /models/
 *.gguf
 .env
-/ci/
+# local test output; only the red team profile in ci/ is tracked
+/ci/*
+!/ci/redteam.json

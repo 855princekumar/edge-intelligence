@@ -1,0 +1,22 @@
+{
+  "name": "edge-intelligence",
+  "attacks": {
+    "WEB-AUTH-LOCKOUT": {
+      "args": {
+        "path": "/v1/config",
+        "body_format": "json",
+        "headers": {
+          "Authorization": "Bearer edge-redteam-wrong-token-0000000000000000"
+        },
+        "attempts": 12
+      }
+    },
+    "WEB-COOKIE-FLAGS": {
+      "skip": "the app sets no cookie at all: the web view keeps the bearer token in sessionStorage and sends it in the Authorization header"
+    },
+    "WEB-CSRF": {
+      "expect": "gap",
+      "reason": "the only form is the token sign-in, handled in script (CSP form-action 'none'); there is no cookie session, and every state-changing call needs an Authorization: Bearer header that a cross-site form cannot send"
+    }
+  }
+}

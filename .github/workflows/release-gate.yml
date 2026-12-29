@@ -1,0 +1,21 @@
+name: Release gate
+
+# A version tag passes only when docs/audits/X.Y.Z.md exists for it and contains the exact
+# line "Open confirmed findings: 0" (edge-redteam's shared release audit gate, pinned by tag).
+# This repository publishes nothing from CI, so the gate runs on the tag itself: a red gate
+# means the version was tagged without a clean audit. See docs/audits/README.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  audit-gate:
+    name: Release audit gate
+    uses: 855princekumar/edge-redteam/.github/workflows/release-audit.yml@v0.2.0
+    with:
+      version: ${{ github.ref_name }}
+      audits_dir: docs/audits
+      edge_redteam_ref: v0.2.0

@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/855princekumar/edge-intelligence/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/855princekumar/edge-intelligence/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="docs/SECURITY-TESTING.md"><img alt="Red team" src="https://github.com/855princekumar/edge-intelligence/actions/workflows/redteam.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/licence-MIT-16a34a"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white">
   <img alt="Docker amd64 and arm64" src="https://img.shields.io/badge/docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white">
@@ -181,10 +182,15 @@ layer 1 with ML (measured above, about 9 % of its memory). Details and tiers: [d
 - **Read only:** a SELECT-only database account on named columns (never passwords, addresses or user data),
   read-only sessions, named columns selected. Tests check a write fails.
 - **Two tokens, two jobs:** the API token reads and changes settings; the ingest token only adds readings.
+- **A brake on guessing:** 10 wrong tokens from one address within 5 minutes and that address gets HTTP 429
+  until the window passes.
 - **The models see numbers, not logs**, have no tools, and the narrative is checked number by number. Device
   names are cleaned before any model sees them, and Kev gets none.
 - **Local:** no cloud, no paid API; the report has no script and is served under a policy that allows none.
 - **The container** runs as a non-root user, read only, with no capabilities. See [SECURITY.md](SECURITY.md).
+- **Security testing:** every pull request runs edge-redteam's web pack and the shared OWASP ZAP baseline against
+  a disposable copy, and every version tag needs a clean audit report. Real results and the findings:
+  [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md).
 
 ## The security loop (0.3.0)
 
