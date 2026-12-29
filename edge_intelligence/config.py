@@ -36,6 +36,8 @@ class Config:
     kev_api_key: str = field(default='', repr=False)
     kev_timeout_s: int = 300
     api_token: str = field(default='', repr=False)   # bearer token for `serve` (web view and API)
+    auth_max_failures: int = 10       # failed token checks from one address within auth_window_s, then 429
+    auth_window_s: int = 300
     report_hour_utc: int = 1
     interval_min: int = 60
     rules: dict = field(default_factory=dict)          # overrides of detectors.RULES
@@ -75,6 +77,8 @@ class Config:
         c.kev_timeout_s = _int('EI_KEV_TIMEOUT_S', c.kev_timeout_s, 5, 3600)
         c.report_hour_utc = _int('EI_REPORT_HOUR_UTC', c.report_hour_utc, 0, 23)
         c.interval_min = _int('EI_INTERVAL_MIN', c.interval_min, 5, 1440)
+        c.auth_max_failures = _int('EI_AUTH_MAX_FAILURES', c.auth_max_failures, 1, 1000)
+        c.auth_window_s = _int('EI_AUTH_WINDOW_S', c.auth_window_s, 10, 86400)
         c.check()
         return c
 

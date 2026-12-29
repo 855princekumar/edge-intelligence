@@ -7,10 +7,9 @@
         "body_format": "json",
         "headers": {
           "Authorization": "Bearer edge-redteam-wrong-token-0000000000000000"
-        }
-      },
-      "expect": "gap",
-      "reason": "OPEN FINDING: wrong bearer tokens are answered 401 every time, with no lockout or rate limit (8 tries with a wrong token, 8 x 401), see docs/SECURITY-TESTING.md"
+        },
+        "attempts": 12
+      }
     },
     "WEB-COOKIE-FLAGS": {
       "skip": "the app sets no cookie at all: the web view keeps the bearer token in sessionStorage and sends it in the Authorization header"

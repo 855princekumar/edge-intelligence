@@ -16,7 +16,7 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from edge_intelligence import __version__, engine, evaluate, files, quiet, runs, settings
+from edge_intelligence import __version__, authlimit, engine, evaluate, files, quiet, runs, settings
 from edge_intelligence.config import Config
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
@@ -72,12 +72,14 @@ class Handler(BaseHTTPRequestHandler):
     server_version = 'edge-intelligence'
     sys_version = ''
 
-    def _send(self, code, body, ctype='application/json', csp=None):
+    def _send(self, code, body, ctype='application/json', csp=None, extra=None):
         data = body.encode('utf-8') if isinstance(body, str) else body
         self.send_response(code)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
         self.send_header('Referrer-Policy', 'no-referrer')
@@ -91,6 +93,23 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.headers.get('Authorization', '')
         return bool(token) and hmac.compare_digest(auth.encode(), ('Bearer ' + token).encode())
 
+    def _authorized(self, token):
+        """The token check with a brake (authlimit.py): True, or the 401/429 answer is already sent."""
+        limiter, addr = getattr(self.server, 'auth_limiter', None), self.client_address[0]
+        if limiter is None:                               # a server not made by make_server: the defaults
+            limiter = self.server.auth_limiter = authlimit.AuthLimiter()
+        wait = limiter.retry_after(addr)
+        if wait:
+            self._send(429, json.dumps({'error': 'too many failed sign-ins from this address, try again later',
+                                        'retry_after_s': wait}), extra={'Retry-After': str(wait)})
+            return False
+        if self._token_ok(token):
+            return True
+        if self.headers.get('Authorization'):           # a wrong token is a guess; no token at all is not
+            limiter.failed(addr)
+        self._send(401, '{"error": "unauthorized"}')
+        return False
+
     def do_GET(self):  # noqa: N802 - the http.server name
         path = self.path.split('?', 1)[0]
         if path == '/health':
@@ -99,8 +118,8 @@ class Handler(BaseHTTPRequestHandler):
             fname, ctype = STATIC[path]
             with open(os.path.join(WEB, fname), 'rb') as fh:
                 return self._send(200, fh.read(), ctype)
-        if not self._token_ok(self.server.token):
-            return self._send(401, '{"error": "unauthorized"}')
+        if not self._authorized(self.server.token):
+            return None
         if path == '/v1/config':
             return self._send(200, json.dumps(settings.current(self.server.cfg)))
         if path == '/v1/runs':
@@ -135,8 +154,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/v1/runs':
             return self._run_start()
         if path == '/v1/run':
-            if not self._token_ok(self.server.token):
-                return self._send(401, '{"error": "unauthorized"}')
+            if not self._authorized(self.server.token):
+                return None
             if time.time() - self.server.last_manual < RUN_GAP_S:
                 return self._send(429, '{"error": "a run was started less than a minute ago"}')
             self.server.last_manual = time.time()
@@ -158,8 +177,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _run_start(self):
         """A report for a chosen period (runs.py), started by hand: 202 with its id, then poll it."""
-        if not self._token_ok(self.server.token):
-            return self._send(401, '{"error": "unauthorized"}')
+        if not self._authorized(self.server.token):
+            return None
         try:
             body = self._json_body()
             st = self.server.runs.start(body.get('from'), body.get('to'), by=body.get('by'),
@@ -186,8 +205,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, fh.read(), f[1], csp)
 
     def _config(self):
-        if not self._token_ok(self.server.token):
-            return self._send(401, '{"error": "unauthorized"}')
+        if not self._authorized(self.server.token):
+            return None
         try:
             n = int(self.headers.get('Content-Length', '0'))
         except ValueError:
@@ -210,8 +229,8 @@ class Handler(BaseHTTPRequestHandler):
         cfg = self.server.cfg
         if not cfg.data_dir or not cfg.ingest_token:
             return self._send(404, '{"error": "ingest is off (set EI_DATA_DIR and EI_INGEST_TOKEN)"}')
-        if not self._token_ok(cfg.ingest_token):
-            return self._send(401, '{"error": "unauthorized"}')
+        if not self._authorized(cfg.ingest_token):
+            return None
         try:
             n = int(self.headers.get('Content-Length', '0'))
         except ValueError:
@@ -238,6 +257,7 @@ def make_server(cfg, bind, port):
     srv.lock, srv.wake, srv.last_manual = threading.Lock(), threading.Event(), 0.0
     srv.run_lock = threading.Lock()                        # one analysis at a time: scheduled or by hand
     srv.runs = runs.Runs(cfg, srv.run_lock)
+    srv.auth_limiter = authlimit.AuthLimiter(cfg.auth_max_failures, cfg.auth_window_s)
     return srv
 
 

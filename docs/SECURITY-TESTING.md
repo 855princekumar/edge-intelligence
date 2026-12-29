@@ -45,26 +45,25 @@ This repository publishes nothing from CI, so the gate runs on the tag itself.
 
 ## Results of the last local run
 
-Run on 2026-12-28 at 11:36 UTC with edge-redteam 0.2.0 (local clone at commit 40bae77, before its tag), against
+Run on 2026-12-29 at 08:10 UTC with edge-redteam 0.2.0 (local clone at commit 5669943, before its tag), against
 the container image built from this branch, started exactly as in CI (read-only filesystem, all
 capabilities dropped, synthetic database), on `http://127.0.0.1:18120`.
 
 | Held (stopped as designed) | Known gaps | Failed defenses | Could not run | Skipped |
 | --- | --- | --- | --- | --- |
-| 4 | 2 (one is an open finding) | 0 | 0 | 1 |
+| 5 | 1 | 0 | 0 | 1 |
 
 | ID | Expected | Result | Evidence | Reason (profile) |
 | --- | --- | --- | --- | --- |
 | WEB-HEADERS | stopped | stopped | HTTP 200 on `/`; CSP, X-Content-Type-Options, X-Frame-Options and Referrer-Policy all present (HSTS not checked over plain HTTP) | |
-| WEB-AUTH-LOCKOUT | gap | gap | 8 tries on `POST /v1/config` with a wrong bearer token, all HTTP 401, no lockout or rate limit (a manual check of 30 more tries: 30 x 401) | **OPEN FINDING**, see below |
+| WEB-AUTH-LOCKOUT | stopped | stopped | 12 tries allowed on `POST /v1/config` with a wrong bearer token: 10 x HTTP 401, then HTTP 429 with `Retry-After: 300` | fixed in this change, see below |
 | WEB-COOKIE-FLAGS | stopped | skipped | not run | the app sets no cookie at all: the web view keeps the token in `sessionStorage` and sends it in the `Authorization` header |
 | WEB-CSRF | gap | gap | the probe sees a form without an anti-CSRF token and no SameSite cookie | the only form is the token sign-in, handled in script (CSP `form-action 'none'`); there is no cookie session, and every state-changing call needs an `Authorization: Bearer` header that a cross-site form cannot send |
 | WEB-OPEN-REDIRECT | stopped | stopped | HTTP 200 for `/?next=http://198.51.100.13/`, no redirect | |
 | WEB-PATH-TRAVERSAL | stopped | stopped | HTTP 401 for `/../../../../etc/passwd`, nothing disclosed (only fixed file names are served) | |
 | WEB-VERBOSE-ERRORS | stopped | stopped | HTTP 401 with a short JSON error, no stack trace | |
 
-Without the profile's decisions the same run reads 4 held, 2 failed (WEB-AUTH-LOCKOUT and
-WEB-CSRF), 1 could not run (WEB-COOKIE-FLAGS: no `Set-Cookie` to judge). WEB-CSRF is a gap
+Without the profile's decisions the same run reads 5 held, 1 failed (WEB-CSRF), 1 could not run (WEB-COOKIE-FLAGS: no `Set-Cookie` to judge). WEB-CSRF is a gap
 because CSRF needs a credential the browser sends by itself (a cookie), and this app has none.
 Behind EdgeShell's `/intelligence/` proxy the proxy adds the token for a signed-in EdgeShell
 session; CSRF protection of that path is EdgeShell's session cookie and is tested in EdgeShell.
@@ -72,7 +71,8 @@ session; CSRF protection of that path is EdgeShell's session cookie and is teste
 ### OWASP ZAP baseline
 
 Run on 2026-12-28 with `ghcr.io/zaproxy/zaproxy:stable` (`zap-baseline.py -I`) and edge-redteam's
-shared rules, against the same disposable copy (9 URLs): **0 FAIL, 3 WARN, 1 IGNORE, 64 PASS.**
+shared rules, against the disposable copy built before the fix below (9 URLs; the fix changes only how
+wrong tokens are answered, and ZAP sends none): **0 FAIL, 3 WARN, 1 IGNORE, 64 PASS.**
 
 | Rule | Result | Where | Note |
 | --- | --- | --- | --- |
@@ -86,18 +86,32 @@ headers is a small hardening step for the maintainer to decide.
 
 ## Open findings
 
-### WEB-AUTH-LOCKOUT: no rate limit on wrong tokens
+None. The one finding of the first run is fixed:
 
-- **What:** every `/v1/` endpoint answers a wrong or missing bearer token with HTTP 401, as
-  often as it is asked. Nothing slows down or locks out repeated wrong tokens.
-- **Evidence:** the run above (8 x 401) and 30 more manual tries with
-  `curl -X POST -H 'Authorization: Bearer wrong' http://127.0.0.1:18120/v1/config`, 30 x 401.
-- **Context:** the token must be at least 32 characters (`serve` refuses to start otherwise) and
-  is compared in constant time, so guessing it is not practical; the compose files publish no
-  port or bind to localhost only. The finding is the missing brake, not a known way in.
-- **Status:** open. The maintainer decides the fix (for example a per-address limit on 401
-  answers). Until then the profile marks it `gap` with the words `OPEN FINDING`, so CI stays
-  green and the finding shows in every report.
+### WEB-AUTH-LOCKOUT: no rate limit on wrong tokens (fixed)
+
+Found 28 Dec 2026 by the red team, fixed in the same change.
+
+- **Before:** every `/v1/` endpoint answered a wrong bearer token with HTTP 401, as often as it
+  was asked. Run of 2026-12-28 11:36 UTC: 8 tries, 8 x 401, result `failed` (held as a gap
+  marked OPEN FINDING); 30 more manual tries with
+  `curl -X POST -H 'Authorization: Bearer wrong' http://127.0.0.1:18120/v1/config`: 30 x 401.
+- **Fix** (`edge_intelligence/authlimit.py`): after 10 failed token checks from one client
+  address within 5 minutes, every request from that address that needs a token, even with the
+  right token, is answered HTTP 429 with `Retry-After` and a JSON error, until the oldest of
+  those failures is older than the window. Only a request that sends a wrong `Authorization`
+  header counts; a request without one (the web view asking whether a proxy signed it in) and a
+  successful request never count. The comparison stays constant-time. Memory is bounded:
+  expired entries are dropped and at most 4096 addresses are tracked. Both tokens
+  (`EI_API_TOKEN`, `EI_INGEST_TOKEN`) are covered. Settings: `EI_AUTH_MAX_FAILURES` (default 10)
+  and `EI_AUTH_WINDOW_S` (default 300).
+- **After:** run of 2026-12-29 08:10 UTC with `attempts` raised to 12 in the profile: 10 x 401,
+  then 429 (`Retry-After: 300`), result `stopped`. Tests: `tests/test_authlimit.py`.
+- **Behind a proxy:** the app has no trusted-proxy setting, so the limit is keyed on the direct
+  peer address. Behind EdgeShell's `/intelligence/` proxy that is the proxy itself: the limit is
+  per proxy, and EdgeShell's own sign-in gate is the first line. The same holds for Docker's
+  port publishing, where the peer can be the bridge gateway. A flood of wrong tokens through a
+  proxy can therefore hold back that proxy's requests for up to the window.
 
 ## Run it locally
 

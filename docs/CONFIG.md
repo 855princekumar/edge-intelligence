@@ -11,6 +11,11 @@ detectors or out-of-range values are refused and nothing is written), saved to
 the file, and used from the next run. It never touches a source, a model URL
 or a secret.
 
+The brake on wrong tokens is set in the environment only: `EI_AUTH_MAX_FAILURES` (default 10,
+1 to 1000) failed token checks from one address within `EI_AUTH_WINDOW_S` seconds (default 300,
+10 to 86400), and that address gets HTTP 429 with `Retry-After` until the window passes
+([SECURITY-TESTING.md](SECURITY-TESTING.md)).
+
 ## Sections
 
 | Section | Keys |
