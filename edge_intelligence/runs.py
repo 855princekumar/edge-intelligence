@@ -84,11 +84,17 @@ class Runs:
                     time.sleep(0.05)
 
     def get(self, rid):
-        try:
-            with open(self._path(rid), encoding='utf-8') as fh:
-                return json.load(fh)
-        except (KeyError, OSError, ValueError):
-            return None
+        for i in range(20):                        # Windows: the file may be mid-replace for a moment
+            try:
+                with open(self._path(rid), encoding='utf-8') as fh:
+                    return json.load(fh)
+            except PermissionError:
+                if i == 19:
+                    return None
+                time.sleep(0.05)
+            except (KeyError, OSError, ValueError):
+                return None
+        return None
 
     def list(self):
         out = []

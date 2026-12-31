@@ -18,6 +18,7 @@ What it answers:
 
 Everything stays on the server, in one SQLite file next to the reports (memory.db).
 """
+import contextlib
 import hashlib
 import json
 import math
@@ -31,19 +32,29 @@ from datetime import datetime, timedelta, UTC
 
 DB = 'memory.db'
 MODEL_DIR = '/opt/models/all-MiniLM-L6-v2'
+# The default model's files, pinned here (docker/fetch_model.py has the same): model.json beside
+# them is not trusted for these. Another model folder needs EI_MEMORY_MODEL_SHA256 (environment).
+PINNED = {'model.onnx': '6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452',
+          'tokenizer.json': 'be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037'}
 KEYWORD = 'keyword-tfidf'
 ALLOWED_LICENSES = ('apache-2.0', 'mit', 'bsd-3-clause', 'bsd-2-clause')
 MAX_TEXT = 400
 MAX_OUTCOME = 300
 KEEP_DAYS = 365
 MAX_CASES = 300000
+MAX_CASES_PER_EXTERNAL_SOURCE = 50000
+MAX_EXTERNAL_PER_HOUR = 5000          # outside events, all sources together
 THEME_SIMILARITY = 0.80        # two templates closer than this are one theme (embeddings)
 THEME_SIMILARITY_KEYWORD = 0.60
+MAX_THEME_TEMPLATES = 2000     # the most frequent wordings grouped; the rest counted as "other"
 MIN_SCORE = 0.35               # below this a "similar" case is not shown
 SOURCE_RE = re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
+# The built-in adapters' sources: nobody can send cases as them (the events API, the inbox folder)
+RESERVED = ('edgeshell', 'hostguard', 'sensehive', 'edge-intelligence')
+EXTERNAL_PREFIX = 'ext:'
 KIND_RE = re.compile(r'^[a-z][a-z0-9_:.-]{0,47}$')
 SEVERITIES = ('critical', 'high', 'warning', 'medium', 'low', 'info', '')
-CONTROL = re.compile(r'[\x00-\x08\x0b-\x1f\x7f]')
+CONTROL = re.compile(r'[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]')   # line breaks and bidi too
 TOKEN = re.compile(r'[a-z][a-z0-9]+')
 
 _MASKS = (
@@ -64,8 +75,13 @@ def iso(v):
     """A time from a database row, an epoch number or a string, as ISO UTC; None if unreadable."""
     if v is None or v == '':
         return None
-    if isinstance(v, (int, float)):
-        return datetime.fromtimestamp(float(v), UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        if not 946684800 <= float(v) <= time.time() + 86400 * 2:      # 2000-01-01 to two days ahead
+            return None
+        try:
+            return datetime.fromtimestamp(float(v), UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+        except (OverflowError, OSError, ValueError):
+            return None
     if isinstance(v, datetime):
         v = v.replace(tzinfo=None) if v.tzinfo else v
         return v.strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -99,6 +115,8 @@ def validate_event(d):
     source, kind = str(d.get('source', '')).lower(), str(d.get('kind', 'event')).lower()
     if not SOURCE_RE.match(source):
         raise ValueError('source: lower-case letters, digits, - and _, up to 32')
+    if source in RESERVED:
+        raise ValueError('source: %s is a built-in adapter; choose your own name' % source)
     if not KIND_RE.match(kind):
         raise ValueError('kind: lower-case letters, digits and - _ : ., up to 48')
     text = clean(d.get('text'), MAX_TEXT)
@@ -112,9 +130,15 @@ def validate_event(d):
         raise ValueError('at: an ISO 8601 time or epoch seconds')
     if at > (datetime.now(UTC) + timedelta(days=1)).strftime('%Y-%m-%dT%H:%M:%SZ'):
         raise ValueError('at is in the future')
+    if at < (datetime.now(UTC) - timedelta(days=KEEP_DAYS)).strftime('%Y-%m-%dT%H:%M:%SZ'):
+        raise ValueError('at is older than the memory keeps (%d days)' % KEEP_DAYS)
     subject, ref = clean(d.get('subject'), 64), clean(d.get('ref'), 64)
-    return {'source': source, 'kind': kind, 'text': text, 'subject': subject, 'severity': sev,
-            'outcome': clean(d.get('outcome'), MAX_OUTCOME) or None, 'at': at, 'ref': ref}
+    ev = {'source': source, 'kind': kind, 'text': text, 'subject': subject, 'severity': sev,
+          'outcome': clean(d.get('outcome'), MAX_OUTCOME) or None, 'at': at, 'ref': ref}
+    # its own uid space: an outside event can only ever update outside events of its own source
+    ev['uid'] = '%s%s:%s' % (EXTERNAL_PREFIX, source, ref or hashlib.sha256(
+        json.dumps([kind, subject, text, at]).encode()).hexdigest()[:20])
+    return ev
 
 
 # ------------------------------------------------------------------ the model
@@ -147,11 +171,21 @@ class Embedder:
         extra = os.environ.get('EI_MEMORY_ALLOW_LICENSE', '').lower()
         if lic not in ALLOWED_LICENSES and not (extra and lic == extra):
             raise ModelRefused('model license %r is not allowed here (Apache-2.0, MIT or BSD only)' % lic)
+        if os.access(model_dir, os.W_OK) and os.environ.get('EI_MEMORY_MODEL_WRITABLE_OK') != '1':
+            raise ModelRefused('the model folder is writable by this process: a model must be read only')
+        if os.path.realpath(model_dir) == os.path.realpath(MODEL_DIR):
+            pins = PINNED
+        else:
+            raw = os.environ.get('EI_MEMORY_MODEL_SHA256', '')
+            pins = dict(x.split('=', 1) for x in raw.split(',') if '=' in x)
+            if set(pins) != {'model.onnx', 'tokenizer.json'}:
+                raise ModelRefused('a model outside %s needs EI_MEMORY_MODEL_SHA256="model.onnx=HEX,tokenizer.json=HEX"'
+                                   % MODEL_DIR)
         for fname in ('model.onnx', 'tokenizer.json'):
-            want = (info.get('sha256') or {}).get(fname)
+            want = pins.get(fname)
             path = os.path.join(model_dir, fname)
             if not want or not os.path.isfile(path) or _sha256(path) != want:
-                raise ModelRefused('%s does not match the SHA-256 in model.json' % fname)
+                raise ModelRefused('%s does not match its pinned SHA-256' % fname)
         import numpy as np
         import onnxruntime as ort
         from tokenizers import Tokenizer
@@ -261,11 +295,20 @@ class Memory:
     def model(self):
         return self.embedder.name if self.embedder else KEYWORD
 
+    @contextlib.contextmanager
     def db(self):
+        """One connection: committed on success, rolled back on error, always closed."""
         c = sqlite3.connect(self.path, timeout=30)
         c.row_factory = sqlite3.Row
-        c.execute('PRAGMA journal_mode=WAL')
-        return c
+        try:
+            c.execute('PRAGMA journal_mode=WAL')
+            yield c
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
+        finally:
+            c.close()
 
     # -------------------------------------------------------------- writing
     def add(self, cases):
@@ -323,14 +366,32 @@ class Memory:
             self._index = None
             return len(rows)
 
+    def external_room(self):
+        """How many more outside events may be stored in the current hour (MAX_EXTERNAL_PER_HOUR,
+        all outside sources together). The hour starts at the first outside event after the last one."""
+        with self.lock, self.db() as c:
+            row = c.execute("SELECT value, at FROM cursors WHERE name = 'ext.hour'").fetchone()
+            hour_ago = (datetime.now(UTC) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+            if not row or (row['at'] or '') < hour_ago:
+                top = c.execute('SELECT coalesce(max(id), 0) FROM cases').fetchone()[0]
+                c.execute("INSERT INTO cursors (name, value, note, at) VALUES ('ext.hour', ?, 'outside events quota', ?) "
+                          "ON CONFLICT(name) DO UPDATE SET value = excluded.value, at = excluded.at", (str(top), _now()))
+                return MAX_EXTERNAL_PER_HOUR
+            n = c.execute("SELECT count(*) FROM cases WHERE id > ? AND uid LIKE 'ext:%'", (int(row['value']),)).fetchone()[0]
+        return max(0, MAX_EXTERNAL_PER_HOUR - n)
+
     def prune(self, keep_days=KEEP_DAYS, max_cases=MAX_CASES):
         cut = (datetime.now(UTC) - timedelta(days=keep_days)).strftime('%Y-%m-%dT%H:%M:%SZ')
         with self.lock, self.db() as c:
             gone = c.execute('DELETE FROM cases WHERE at < ?', (cut,)).rowcount
+            for r in c.execute("SELECT source, count(*) AS n FROM cases WHERE uid LIKE 'ext:%' GROUP BY source "
+                               "HAVING n > ?", (MAX_CASES_PER_EXTERNAL_SOURCE,)).fetchall():
+                gone += c.execute("DELETE FROM cases WHERE id IN (SELECT id FROM cases WHERE source = ? AND uid LIKE 'ext:%' "
+                                  "ORDER BY id LIMIT ?)", (r['source'], r['n'] - MAX_CASES_PER_EXTERNAL_SOURCE)).rowcount
             n = c.execute('SELECT count(*) FROM cases').fetchone()[0]
-            if n > max_cases:
-                gone += c.execute('DELETE FROM cases WHERE id IN (SELECT id FROM cases ORDER BY at LIMIT ?)',
-                                  (n - max_cases,)).rowcount
+            if n > max_cases:                      # outside events go first, then the oldest
+                gone += c.execute("DELETE FROM cases WHERE id IN (SELECT id FROM cases ORDER BY (uid LIKE 'ext:%') DESC, "
+                                  "at LIMIT ?)", (n - max_cases,)).rowcount
             if gone:
                 c.execute('UPDATE templates SET cases = (SELECT count(*) FROM cases WHERE template = templates.id)')
                 c.execute('DELETE FROM templates WHERE cases <= 0')
@@ -432,7 +493,9 @@ class Memory:
             seen_before = {r['template'] for r in c.execute(
                 'SELECT DISTINCT template FROM cases WHERE at < ? AND template IN (%s)' % ','.join('?' * len(per)),  # noqa: S608  # nosec B608
                 [since] + list(per))}
-        groups = self._group(sorted(per, key=lambda t: -per[t]['n']), texts)
+        ordered = sorted(per, key=lambda t: -per[t]['n'])
+        rest = ordered[MAX_THEME_TEMPLATES:]
+        groups = self._group(ordered[:MAX_THEME_TEMPLATES], texts)
         out = []
         for members in groups:
             head = max(members, key=lambda t: per[t]['n'])
@@ -456,27 +519,30 @@ class Memory:
                         'past_outcomes': [{'outcome': o, 'times': k} for o, k in ends.most_common(3)]})
         out.sort(key=lambda th: (-th['cases'], th['label']))
         return {'since': since, 'until': until, 'cases': raw, 'wordings': len(per), 'theme_count': len(out),
-                'themes': out[:limit], 'model': self.model}
+                'themes': out[:limit], 'model': self.model,
+                'other': {'wordings': len(rest), 'cases': sum(per[t]['n'] for t in rest)}}
 
     def _group(self, tids, texts):
         """Greedy grouping, most frequent first: a template joins the first group whose head is close."""
         if self.embedder:
+            np = self.embedder.np
             _m, ids, mat, _t = self._load_index()
             pos = {t: i for i, t in enumerate(ids)}
-            heads, groups = [], []
+            groups, head_rows, head_group = [], [], []
             for t in tids:
                 if t not in pos:
                     groups.append([t])
                     continue
                 v = mat[pos[t]]
-                for gi, h in enumerate(heads):
-                    if h is not None and float(mat[pos[h]] @ v) >= THEME_SIMILARITY:
-                        groups[gi].append(t)
-                        break
-                else:
-                    heads.append(t)
-                    groups.append([t])
-                    continue
+                if head_rows:
+                    sims = mat[head_rows] @ v                 # every head at once
+                    best = int(np.argmax(sims))
+                    if float(sims[best]) >= THEME_SIMILARITY:
+                        groups[head_group[best]].append(t)
+                        continue
+                head_rows.append(pos[t])
+                head_group.append(len(groups))
+                groups.append([t])
             return groups
         kw = Keywords(texts)
         heads, groups = [], []

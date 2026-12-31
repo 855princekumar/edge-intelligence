@@ -152,7 +152,9 @@ def run(cfg, eng=None, now=None, narrate=True, second_opinion=None, recent_days=
         if report['second_opinion']['nodes']:
             facts['second_opinion'] = report['second_opinion']['nodes']
         if report['memory'] and report['memory'].get('themes'):
-            facts['themes'] = [{'theme': th['label'], 'cases': th['cases'], 'nodes': th['nodes'], 'new': th['new']}
+            from edge_intelligence import memory as _m        # outside text never reaches the narrator
+            facts['themes'] = [{'theme': th['label'] if set(th['sources']) <= set(_m.RESERVED) else 'from ' + ', '.join(th['sources']),
+                                'cases': th['cases'], 'nodes': th['nodes'], 'new': th['new']}
                                for th in report['memory']['themes'][:5]]
         report['narrative'], report['narrative_note'] = narrator.write(cfg, facts)
     return report

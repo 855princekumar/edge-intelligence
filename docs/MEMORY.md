@@ -57,8 +57,13 @@ layer always works.
 
 The model's files are checked before use, every time the engine starts:
 
-- `model.json` names the model, its revision, its license and the SHA-256 of `model.onnx` and
-  `tokenizer.json`; a file that does not match is refused (keyword match instead);
+- the SHA-256 of `model.onnx` and `tokenizer.json` of the default model are pinned in the code
+  (`memory.PINNED`), not read from the folder: rewriting `model.json` beside them changes nothing.
+  A model in any other folder needs its two SHA-256 values in the environment
+  (`EI_MEMORY_MODEL_SHA256="model.onnx=HEX,tokenizer.json=HEX"`); a file that does not match is
+  refused (keyword match instead);
+- a model folder this process can write to is refused (in the image it is root's, on a read-only
+  file system);
 - the license must be Apache-2.0, MIT or BSD. A model under any other license, such as the CC BY-NC
   4.0 of Jina's newer models, is refused unless `EI_MEMORY_ALLOW_LICENSE` names that license (for a
   model you hold a license for);
@@ -124,8 +129,8 @@ back 90 days. A table the database account may not read is skipped and named on 
 
 ## Wiring any other stack
 
-Send cases over HTTP. The token is `EI_MEMORY_TOKEN` (give it to the senders; it can only add
-cases), or the API token when it is not set.
+Send cases over HTTP with `EI_MEMORY_TOKEN` (give it to the senders; it can only add cases) or the
+API token; both are accepted.
 
 ```bash
 curl -s -X POST http://edge-intelligence:8077/v1/memory/events \
@@ -139,17 +144,19 @@ curl -s -X POST http://edge-intelligence:8077/v1/memory/events \
 
 | Field | Rule |
 |---|---|
-| `source` | required; lower-case letters, digits, `-` and `_`, up to 32 |
+| `source` | required; lower-case letters, digits, `-` and `_`, up to 32; not one of the built-in adapters (`edgeshell`, `hostguard`, `sensehive`, `edge-intelligence`) |
 | `kind` | lower-case letters, digits and `- _ : .`, up to 48 (default `event`) |
 | `text` | required; up to 400 characters, control characters removed |
 | `subject` | the device or thing it is about, up to 64; masked in the template |
 | `severity` | `critical`, `high`, `warning`, `medium`, `low`, `info` or empty |
-| `at` | ISO 8601 or epoch seconds; not more than a day ahead (default: now) |
-| `ref` | your id for it, up to 64: sending the same `source` + `ref` again updates the case (add its `outcome` later this way) |
+| `at` | ISO 8601 or epoch seconds; not more than a day ahead, not older than the memory keeps (default: now) |
+| `ref` | your id for it, up to 64: sending the same `source` + `ref` again updates the case (add its `outcome` later this way). Outside events live in their own space (`ext:SOURCE:REF`): they can never change a built-in adapter's case |
 | `outcome` | how it ended, up to 300 |
 
-Up to 1,000 events and 512 KB a request; each bad event is listed with its index and why, the
-good ones are stored. Or, on the same machine, drop `.jsonl` files (one event per line, same
+Up to 1,000 events and 512 KB a request, and 5,000 outside events an hour across all senders (then
+HTTP 429); each bad event is listed with its index and why, the good ones are stored. Each outside
+source keeps at most 50,000 cases, and when the memory is full, outside cases go before the
+adapters' own. Or, on the same machine, drop `.jsonl` files (one event per line, same
 fields) into `EI_MEMORY_INBOX`: each file is read once and removed; links, other file types and
 files over 4 MB are refused.
 
@@ -182,7 +189,8 @@ similar finding sees what was done this time.
 | `EI_MEMORY_ALLOW_LICENSE` | | one more model license to accept, for a model you hold a license for |
 | `EI_MEMORY_THREADS` | `1` | CPU threads for the model |
 | `EI_MEMORY_KEEP_DAYS` | `365` | cases older than this are removed (and never more than 300,000) |
-| `EI_MEMORY_TOKEN` | | the token for `POST /v1/memory/events` (at least 32 characters; else the API token) |
+| `EI_MEMORY_TOKEN` | | a token for `POST /v1/memory/events` only (at least 32 characters); the API token works too |
+| `EI_MEMORY_MODEL_SHA256` | | `model.onnx=HEX,tokenizer.json=HEX`, required for a model outside the default folder |
 | `EI_MEMORY_INBOX` | | a folder of `.jsonl` event files |
 | `EI_SENSEHIVE_URL`, `EI_SENSEHIVE_TOKEN` | | SenseHive's address and read-only token |
 

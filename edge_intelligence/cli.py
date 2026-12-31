@@ -98,6 +98,15 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.headers.get('Authorization', '')
         return bool(token) and hmac.compare_digest(auth.encode(), ('Bearer ' + token).encode())
 
+    def _authorized_any(self, tokens):
+        """_authorized with any of several tokens (each at least 32 characters)."""
+        good = [t for t in tokens if t and len(t) >= 32]
+        auth = self.headers.get('Authorization', '')
+        for t in good:
+            if hmac.compare_digest(auth.encode(), ('Bearer ' + t).encode()):
+                return self._authorized(t)
+        return self._authorized(good[0] if good else '')
+
     def _authorized(self, token):
         """The token check with a brake (authlimit.py): True, or the 401/429 answer is already sent."""
         limiter, addr = getattr(self.server, 'auth_limiter', None), self.client_address[0]
@@ -275,8 +284,7 @@ class Handler(BaseHTTPRequestHandler):
         """POST /v1/memory/events: {"events": [...]} or a list; each memory.validate_event. Token:
         EI_MEMORY_TOKEN when set (give it to the other stacks), else the API token."""
         from edge_intelligence import memory
-        token = os.environ.get('EI_MEMORY_TOKEN', '') or self.server.token
-        if not self._authorized(token):
+        if not self._authorized_any([os.environ.get('EI_MEMORY_TOKEN', ''), self.server.token]):
             return None
         mem = self._memory()
         if mem is None:
@@ -302,8 +310,14 @@ class Handler(BaseHTTPRequestHandler):
                 good.append(memory.validate_event(ev))
             except ValueError as e:
                 bad.append({'index': i, 'error': str(e)[:120]})
-        new, updated = mem.add(good) if good else (0, 0)
-        return self._send(200 if good else 400, json.dumps({'stored': new, 'updated': updated, 'refused': bad[:50]}))
+        room = mem.external_room()
+        if good and room <= 0:
+            return self._send(429, json.dumps({'error': 'too many events this hour (%d), try later' % memory.MAX_EXTERNAL_PER_HOUR}),
+                              extra={'Retry-After': '600'})
+        over = len(good) - room if len(good) > room else 0
+        new, updated = mem.add(good[:room]) if good else (0, 0)
+        return self._send(200 if good else 400, json.dumps({'stored': new, 'updated': updated, 'refused': bad[:50],
+                                                            'over_quota': over}))
 
     def _ingest(self):
         cfg = self.server.cfg

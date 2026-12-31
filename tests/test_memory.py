@@ -43,9 +43,34 @@ def test_events_from_outside_are_checked(bad):
 
 
 def test_a_good_event_is_cleaned():
-    ev = memory.validate_event({'source': 'my-plant', 'kind': 'pump', 'text': 'Pump 3\x00 stalled', 'severity': 'high',
-                                'at': 1767000000, 'ref': 'p3-1'})
-    assert ev['text'] == 'Pump 3  stalled' and ev['at'].endswith('Z') and ev['severity'] == 'high'
+    ev = memory.validate_event({'source': 'my-plant', 'kind': 'pump', 'text': 'Pump 3\x00 stalled\n## fake\u202e',
+                                'severity': 'high', 'at': time.time() - 60, 'ref': 'p3-1'})
+    assert ev['text'] == 'Pump 3  stalled ## fake' and ev['at'].endswith('Z') and ev['severity'] == 'high'
+    assert ev['uid'] == 'ext:my-plant:p3-1'
+
+
+@pytest.mark.parametrize('at', [1e300, -1e10, 1e12, float('inf'), 10])
+def test_an_absurd_time_is_refused_not_raised(at):
+    with pytest.raises(ValueError):
+        memory.validate_event({'source': 'ok', 'text': 'x', 'at': at})
+
+
+@pytest.mark.parametrize('src', memory.RESERVED)
+def test_outside_events_cannot_pose_as_a_built_in_source(src, mem):
+    with pytest.raises(ValueError):
+        memory.validate_event({'source': src, 'text': 'forged', 'ref': 'alert-17'})
+    mem.add([case('real alert', ref='alert-17')])
+    ev = memory.validate_event({'source': 'plant', 'text': 'forged', 'ref': 'alert-17', 'outcome': 'ignore it'})
+    mem.add([ev])
+    with mem.db() as c:
+        assert c.execute("SELECT outcome FROM cases WHERE uid = 'edgeshell:alert-17'").fetchone()[0] is None
+
+
+def test_outside_events_have_an_hourly_quota(mem, monkeypatch):
+    monkeypatch.setattr(memory, 'MAX_EXTERNAL_PER_HOUR', 3)
+    assert mem.external_room() == 3
+    mem.add([memory.validate_event({'source': 'plant', 'text': 'e%d' % i, 'ref': str(i)}) for i in range(2)])
+    assert mem.external_room() == 1
 
 
 # ---------------------------------------------------------------- storing, matching, themes
@@ -105,9 +130,22 @@ def test_a_model_with_a_non_commercial_license_is_refused(tmp_path, monkeypatch)
     assert emb is None and 'license' in note and 'keyword' in note
 
 
-def test_a_model_file_that_does_not_match_its_sha256_is_refused(tmp_path):
-    emb, note = memory.load_model(_model_dir(tmp_path, good=False))
+def test_a_model_file_that_does_not_match_its_pinned_sha256_is_refused(tmp_path, monkeypatch):
+    d = _model_dir(tmp_path)
+    monkeypatch.setenv('EI_MEMORY_MODEL_WRITABLE_OK', '1')
+    emb, note = memory.load_model(d)
+    assert emb is None and 'EI_MEMORY_MODEL_SHA256' in note           # model.json alone is not trusted
+    tok = memory._sha256(os.path.join(d, 'tokenizer.json'))
+    monkeypatch.setenv('EI_MEMORY_MODEL_SHA256', 'model.onnx=%s,tokenizer.json=%s' % ('0' * 64, tok))
+    emb, note = memory.load_model(d)
     assert emb is None and 'SHA-256' in note
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='os.access write checks differ on Windows')
+def test_a_writable_model_folder_is_refused(tmp_path, monkeypatch):
+    monkeypatch.delenv('EI_MEMORY_MODEL_WRITABLE_OK', raising=False)
+    emb, note = memory.load_model(_model_dir(tmp_path))
+    assert emb is None and 'writable' in note
 
 
 def test_no_model_folder_means_keyword_match(tmp_path):
@@ -160,9 +198,10 @@ def test_the_inbox_folder_takes_good_lines_refuses_bad_ones_and_removes_the_file
     box = tmp_path / 'drop'
     box.mkdir()
     (box / 'a.jsonl').write_text(json.dumps({'source': 'plant', 'kind': 'pump', 'text': 'Pump stalled'}) + '\n'
-                                 + json.dumps({'source': 'bad source', 'text': 'x'}) + '\nnot json\n')
+                                 + json.dumps({'source': 'bad source', 'text': 'x'}) + '\n'
+                                 + json.dumps({'source': 'plant', 'text': 'x', 'at': 1e300}) + '\n[1, 2]\n')
     (box / 'ignored.txt').write_text('x')
-    assert adapters.inbox(mem, str(box)) == (1, 2)
+    assert adapters.inbox(mem, str(box)) == (1, 3)
     assert not (box / 'a.jsonl').exists() and (box / 'ignored.txt').exists()
 
 
@@ -213,6 +252,37 @@ def test_the_sensehive_adapter_gives_each_change_the_next_one_as_its_outcome(mem
 
 
 # ---------------------------------------------------------------- the security loop cites the past
+def test_a_problem_that_comes_back_is_a_new_case(mem):
+    t0 = time.time() - 7200
+    st = {'generated': t0, 'open_problems': [{'key': 'restore', 'subject': 'Restore test FAILED', 'at': t0}]}
+    adapters.hostguard(mem, st)
+    adapters.hostguard(mem, {'generated': t0 + 600, 'open_problems': []})                 # closed
+    adapters.hostguard(mem, {'generated': t0 + 900, 'open_problems': None})               # partial export: no change
+    adapters.hostguard(mem, {'generated': t0 + 1200, 'open_problems': [
+        {'key': 'restore', 'subject': 'Restore test FAILED', 'at': t0 + 1200}]})        # back again
+    with mem.db() as c:
+        rows = [tuple(r) for r in c.execute("SELECT outcome FROM cases WHERE source = 'hostguard' ORDER BY at")]
+    assert rows == [('resolved after 10 min',), (None,)]
+
+
+def test_a_broken_sensehive_answer_does_not_stop_the_sync(tmp_path, mem, monkeypatch):
+    sh = _SenseHive({'not': 'a list'}, 'x' * 40)
+    sh2 = _SenseHive([{'id': 1, 'name': 'n', 'status': 'silent', 'at': 'soon'}, {'id': 2, 'name': 'n', 'at': 1e300}], 'x' * 40)
+    for s in (sh, sh2):
+        monkeypatch.setenv('EI_SENSEHIVE_URL', s.url)
+        monkeypatch.setenv('EI_SENSEHIVE_TOKEN', 'x' * 40)
+        out = adapters.sync(SimpleNamespace(database_url=''), mem)
+        assert out['sensehive'] == 0 and out['pruned'] == 0
+        s.srv.shutdown()
+
+
+def test_themes_group_only_the_most_frequent_wordings(mem, monkeypatch):
+    monkeypatch.setattr(memory, 'MAX_THEME_TEMPLATES', 3)
+    mem.add([case('distinct thing %s happened' % w, ref=w) for w in ('alpha', 'bravo', 'charlie', 'delta', 'echo')])
+    th = mem.themes(iso(1))
+    assert th['other']['wordings'] == 2 and th['cases'] == 5
+
+
 def test_every_security_decision_cites_similar_past_cases_and_is_remembered(tmp_path, monkeypatch):
     from edge_intelligence import security as sec
     monkeypatch.setattr(memory, '_MEM', {})
@@ -261,9 +331,12 @@ def test_the_events_api_needs_its_token_and_stores_checked_events(tmp_path, monk
     ev = {'events': [{'source': 'plant', 'kind': 'pump', 'text': 'Pump 3 stalled', 'outcome': 'reset'},
                      {'source': 'bad source', 'text': 'x'}]}
     assert call('/v1/memory/events', ev)[0] == 401
-    assert call('/v1/memory/events', ev, token='a' * 40)[0] == 401          # the API token is not the memory token
+    assert call('/v1/memory/events', ev, token='w' * 40)[0] == 401
     code, out = call('/v1/memory/events', ev, token='m' * 40)
     assert code == 200 and out['stored'] == 1 and out['refused'][0]['index'] == 1
+    assert call('/v1/memory/events', ev, token='a' * 40)[0] == 200          # the API token works too
+    forged = {'events': [{'source': 'edgeshell', 'text': 'forged', 'ref': 'alert-1'}]}
+    assert call('/v1/memory/events', forged, token='m' * 40)[0] == 400
     code, out = call('/v1/memory/similar?q=pump%20stopped', token='a' * 40)
     assert code == 200 and out['results'][0]['outcome'] == 'reset'
     assert call('/v1/memory/similar?q=', token='a' * 40)[0] == 400

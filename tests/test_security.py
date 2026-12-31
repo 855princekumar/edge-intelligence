@@ -79,13 +79,35 @@ def test_kev_agreeing_bans_and_disagreeing_does_not(tmp_path, monkeypatch):
 def test_alerts_are_always_taken_and_updates_never(tmp_path):
     adv = [{'id': 'a1b2c3d4', 'tier': 'P1', 'status': 'open', 'name': 'openssl', 'vuln': 'CVE-2026-0001', 'fixable': True},
            {'id': 'e5f6a7b8', 'tier': 'P2', 'status': 'open', 'name': 'libfoo', 'vuln': 'CVE-2026-0002', 'fixable': False}]
-    s, a, sent = go(tmp_path, advisories=adv)
+    s, a, sent = go(tmp_path, advisories=adv, mails=[{'subject': '[P2 High] Advisory | x | libfoo: CVE-2026-0002'}])
     by = {d['finding']['kind']: d for d in a['decisions']}
     assert by['fix_available']['recommendation']['action'] == 'apply_update'
     assert by['fix_available']['verdict'] == 'waiting_admin' and 'only an administrator' in by['fix_available']['reason']
     assert by['no_fix_yet']['verdict'] == 'taken'
     assert by['no_fix_yet']['result'].startswith('recorded only')       # host-guard mailed it already (0.4.0)
     assert sent == []
+
+
+def test_an_alert_host_guard_did_not_mail_is_sent(tmp_path):
+    adv = [{'id': 'e5f6a7b8', 'tier': 'Critical', 'status': 'open', 'name': 'libfoo', 'vuln': 'CVE-2026-0002', 'fixable': False}]
+    s, a, sent = go(tmp_path, advisories=adv, mails=[{'subject': 'Daily report: 3 open problem(s)'}])
+    assert [json.loads(p.read_text())['action'] for p in sent] == ['alert']
+
+
+def test_the_language_model_cannot_turn_an_admin_action_into_an_alert(tmp_path, monkeypatch):
+    adv = [{'id': 'a1b2c3d4', 'tier': 'Critical', 'status': 'open', 'name': 'openssl', 'vuln': 'CVE-2026-0001', 'fixable': True}]
+    monkeypatch.setattr(sec, 'recommend', lambda cfg, f, past=None: ('raise_alert', 'just tell them', 'language model'))
+    s, a, sent = go(tmp_path, advisories=adv)
+    d = a['decisions'][0]
+    assert d['recommendation']['action'] == 'apply_update' and d['verdict'] == 'waiting_admin'
+
+
+@pytest.mark.parametrize('gen', [time.time() + 3600, 1e13, float('inf')])
+def test_a_future_or_odd_export_time_is_not_believed(tmp_path, gen):
+    p = tmp_path / 'status.json'
+    p.write_text(json.dumps({'generated': gen if gen != float('inf') else 'Infinity', 'gui': {'jails': ['x']}}))
+    st, problem = sec.read_status(str(p))
+    assert st is None and problem
 
 
 def test_an_alert_host_guard_cannot_send_itself_is_sent(tmp_path):

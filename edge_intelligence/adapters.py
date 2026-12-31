@@ -165,10 +165,12 @@ def hostguard(mem, status):
         key = str(p.get('key', ''))[:80]
         if re.search(r'ban|blocked', key + str(p.get('subject', '')), re.I):
             continue                                   # bans are events (host-guard 0.6.0), not problems
-        open_now.add(key)
+        opened = memory.iso(p.get('at') or p.get('since')) or at
+        ref = 'problem-%s-%s' % (key[:40], opened.replace('-', '').replace(':', '')[:15])   # each time it opens: a case
+        open_now.add(ref)
         cases.append({'source': 'hostguard', 'kind': 'problem', 'text': str(p.get('subject') or key)[:300],
                       'severity': 'high' if re.search(r'backup|restore', key + str(p.get('subject', '')), re.I) else 'medium',
-                      'at': memory.iso(p.get('at') or p.get('since')) or at, 'ref': 'problem-%s' % key[:50]})
+                      'at': opened, 'ref': ref})
     for a in status.get('advisories') or []:
         if not isinstance(a, dict) or not a.get('id'):
             continue
@@ -180,13 +182,16 @@ def hostguard(mem, status):
                       'outcome': st if st not in ('open', 'not applied', '') else None,
                       'at': memory.iso(a.get('seen') or a.get('first_seen')) or at, 'ref': 'advisory-%s' % str(a['id'])[:16]})
     new, _upd = mem.add([dict(c, text=c['text'] or c['kind']) for c in cases])
+    if not isinstance(status.get('open_problems'), list):
+        mem.cursor('hostguard.export', at, note='%d new; no problem list in this export, none closed' % new)
+        return new
     # a problem that is no longer open got resolved: its outcome
     with mem.db() as c:
         rows = c.execute("SELECT uid, ref, at FROM cases WHERE source = 'hostguard' AND kind = 'problem' "
                          "AND (outcome IS NULL OR outcome = '')").fetchall()
     closed = []
     for r in rows:
-        if r['ref'][len('problem-'):] not in {k[:50] for k in open_now}:
+        if r['ref'] not in open_now:
             mins = _minutes(r['at'], at)
             closed.append((('resolved after %d min' % mins) if mins is not None else 'resolved', r['uid']))
     if closed:
@@ -228,8 +233,18 @@ def sensehive(mem, url, token, timeout=20):
         note = 'not reachable (%s)' % type(e).__name__
         mem.cursor('sensehive.events', note=note)
         return note
-    events = [e for e in (data.get('events') or []) if isinstance(e, dict) and e.get('name') and e.get('at') is not None]
-    events.sort(key=lambda e: float(e['at']))
+    raw = data.get('events') if isinstance(data, dict) else None
+    events = []
+    for e in raw if isinstance(raw, list) else []:
+        if not isinstance(e, dict) or not e.get('name'):
+            continue
+        try:
+            t = float(e.get('at'))
+        except (TypeError, ValueError):
+            continue
+        if memory.iso(t):                                 # a sane time (memory.iso refuses the rest)
+            events.append(dict(e, at=t))
+    events.sort(key=lambda e: e['at'])
     cases = []
     prev = {}
     with mem.db() as c:                                  # each node's last change, to give it an outcome
@@ -286,13 +301,18 @@ def inbox(mem, folder):
                 continue
             try:
                 cases.append(memory.validate_event(json.loads(line)))
-            except ValueError:
+            except Exception:                             # noqa: BLE001 - one bad line never blocks the file
                 refused += 1
-        stored += mem.add(cases)[0]
         try:
-            os.remove(path)
+            os.remove(path)                               # read once, whatever was in it
         except OSError:
             pass
+        room = mem.external_room()
+        if len(cases) > room:
+            refused += len(cases) - room
+            cases = cases[:room]
+        if cases:
+            stored += mem.add(cases)[0]
     if names:
         mem.cursor('inbox.folder', memory._now(), note='%d stored, %d refused' % (stored, refused))
     return stored, refused
@@ -308,8 +328,13 @@ def sync(cfg, mem, eng=None):
             out['edgeshell'] = edgeshell(mem, eng or source.engine(cfg.database_url))
         except Exception as e:                          # noqa: BLE001 - the other adapters still run
             out['edgeshell'] = 'failed (%s)' % type(e).__name__
-    out['sensehive'] = sensehive(mem, os.environ.get('EI_SENSEHIVE_URL', ''), os.environ.get('EI_SENSEHIVE_TOKEN', ''))
-    out['inbox'] = inbox(mem, os.environ.get('EI_MEMORY_INBOX', ''))
-    out['embedded'] = mem.embed_pending()
-    out['pruned'] = mem.prune(keep_days=int(os.environ.get('EI_MEMORY_KEEP_DAYS', memory.KEEP_DAYS)))
+    steps = (('sensehive', lambda: sensehive(mem, os.environ.get('EI_SENSEHIVE_URL', ''), os.environ.get('EI_SENSEHIVE_TOKEN', ''))),
+             ('inbox', lambda: inbox(mem, os.environ.get('EI_MEMORY_INBOX', ''))),
+             ('embedded', mem.embed_pending),
+             ('pruned', lambda: mem.prune(keep_days=max(1, min(3650, int(os.environ.get('EI_MEMORY_KEEP_DAYS') or memory.KEEP_DAYS))))))
+    for name, step in steps:
+        try:
+            out[name] = step()
+        except Exception as e:                          # noqa: BLE001 - one adapter never stops the others
+            out[name] = 'failed (%s)' % type(e).__name__
     return out
