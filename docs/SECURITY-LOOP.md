@@ -7,14 +7,17 @@ nobody has to take on trust.
 ```mermaid
 flowchart LR
     H[host-guard, root: status export] -->|read only| R[1. rules: findings with evidence]
-    R --> L[2. local language model: one action from the finding's own list]
+    R --> MEM[(memory, 0.4.0: 3 closest past cases<br/>and how they ended)]
+    MEM -->|context, numbers masked| L[2. local language model: one action from the finding's own list]
+    R --> L
     L --> K[3. Kev: take it now?]
     K --> P{fixed policy}
-    P -->|raise alert, always| A[host-guard intel inbox]
+    P -->|raise alert, unless host-guard's mail log<br/>shows it mailed this item| A[host-guard intel inbox]
     P -->|ban or hold, only if Kev agrees| A
     P -->|update, backups, settings| W[waits for an administrator]
     A --> H2[host-guard checks again and runs it]
-    R & L & K & P --> LOG[(audit log: security-audit.jsonl)]
+    R & L & K & P --> LOG[(audit log: security-audit.jsonl<br/>with the cited past cases)]
+    LOG -->|each decision remembered| MEM
     LOG --> UI[/security.html, GET /v1/security/]
 ```
 
