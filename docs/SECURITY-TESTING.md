@@ -147,3 +147,13 @@ docker rm -f ei-redteam
 ```
 
 `ci/` is ignored by git except `ci/redteam.json`, so the test database and reports stay local.
+
+## edge-redteam 0.3.0
+
+- The web pack against the web view now includes the injection attacks (SQL error disclosure,
+  reflected script, template injection, encoded path traversal).
+- `image-secrets` builds the image and scans every layer with TruffleHog (verification off, so
+  nothing is sent anywhere); only a match outside third-party files fails it. The 0.4.0 image, by
+  hand on 1 January 2027: 20 matches, all in third-party files (package lists, Python libraries),
+  none in edge-intelligence's own files or the model folder.
+
