@@ -575,9 +575,25 @@ def render(report):
     else:
         add('<div class="empty">%s</div>' % e(cl.get('note') or 'Not enough nodes with data.'))
     fo = ml.get('forest') or {}
-    add('<div class="note">Fault model: %s</div></div></div></section>' % e(
+    add('<div class="note">Fault model: %s</div></div></div>' % e(
         'ROC AUC %s on %s recorded faults' % (_num(fo['roc_auc'], 2), fo.get('faults')) if fo.get('roc_auc') is not None
         else (fo.get('note') or 'trained with the daily report once faults are recorded on the Hardware page')))
+
+    mem = report.get('memory') or {}
+    add('<div class="card"><div class="ct">Themes this period<span class="cts">the memory layer: %s case(s) from every '
+        'source, grouped by meaning (%s)</span></div>' % (e(mem.get('cases') or 0), e(mem.get('model') or 'off')))
+    if mem.get('themes'):
+        add('<table class="t sm"><thead><tr><th>Theme</th><th>Cases</th><th>Nodes</th><th>From</th><th>How it ended before</th>'
+            '</tr></thead><tbody>')
+        for th in mem['themes'][:10]:
+            past = '; '.join('%s (%dx)' % (o['outcome'], o['times']) for o in th['past_outcomes']) or 'no outcome recorded'
+            add('<tr><td>%s<b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td class="muted">%s</td></tr>' % (
+                '<span class="pill" style="background:#7c3aed">new</span> ' if th['new'] else '', e(th['label']), e(th['cases']), e(th['nodes']),
+                e(', '.join(th['sources'])), e(past)))
+        add('</tbody></table>')
+    else:
+        add('<div class="empty">%s</div>' % e(mem.get('problem') or 'No case in this period, or the memory layer is off.'))
+    add('</div></section>')
 
     # ---- page 5: how it is made
     add('<section class="page">')

@@ -22,6 +22,16 @@ GRANT SELECT (node_id, component, severity, started_at, created_at, undervoltage
   ON edgeshell.hw_faults TO 'ei_reader'@'%';
 -- EdgeShell 1.23.0 and later: USB, serial and LAN device changes on the nodes
 GRANT SELECT (node_id, bus, device, kind, count, at) ON edgeshell.peripheral_events TO 'ei_reader'@'%';
+-- 0.4.0, the memory layer (docs/MEMORY.md): alerts, tickets and visit reports, and hardware
+-- faults with their outcomes. Without these the memory still works from the other sources.
+GRANT SELECT (id, node_name, family, level, state, first_at, last_at, first_text, last_text, count)
+  ON edgeshell.inbox_items TO 'ei_reader'@'%';
+GRANT SELECT (id, node_name, metric, level, value, threshold, peak, opened_at, cleared_at, last_at)
+  ON edgeshell.node_alerts TO 'ei_reader'@'%';
+GRANT SELECT (id, subject, category, priority, status, kind, cause, node_name, created_at, updated_at)
+  ON edgeshell.issues TO 'ei_reader'@'%';
+GRANT SELECT (id, node_name, symptom, status, resolution, updated_at, resolved_at)
+  ON edgeshell.hw_faults TO 'ei_reader'@'%';
 ```
 
 Restrict `'%'` to the engine's container network if you can. The engine also

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory - edge-intelligence</title>
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="style.css">
+<script src="memory.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="logo.svg" alt="" width="30" height="30"><span>edge-intelligence</span></div>
+  <div class="meta" id="meta">Memory</div>
+  <div class="actions"><a class="btn ghost" href="./">Fleet report</a> <a class="btn ghost" href="security.html">Security</a></div>
+</header>
+<main>
+  <section class="card">
+    <h1>Memory: what happened before, and how it ended</h1>
+    <p class="muted">Alerts, tickets, visit reports and hardware faults from EdgeShell, host-guard's problems and advisories,
+      SenseHive's heartbeats and the security loop's own decisions, kept as cases. Each case is masked into a template
+      (numbers, addresses and the node's name replaced) and matched by meaning with a small model on this server's CPU.
+      Nothing leaves the server.</p>
+    <div class="tiles" id="tiles"></div>
+    <p class="small muted" id="src"></p>
+  </section>
+  <section class="card">
+    <h2>Find similar past cases</h2>
+    <form id="ask" class="row-form"><input id="q" type="text" maxlength="400" placeholder="e.g. the pi keeps losing voltage" aria-label="What to look up">
+      <button class="btn" type="submit">Look up</button></form>
+    <div style="overflow-x:auto"><table class="tbl" id="res"><thead><tr><th>Match</th><th>Like</th><th>From</th><th>Last</th>
+      <th>How it ended</th><th>Times</th></tr></thead><tbody></tbody></table></div>
+  </section>
+  <section class="card">
+    <h2>Themes, last 7 days</h2>
+    <p class="small muted" id="thsum"></p>
+    <div style="overflow-x:auto"><table class="tbl" id="themes"><thead><tr><th>Theme</th><th>Cases</th><th>Nodes</th><th>From</th>
+      <th>How it ended before</th></tr></thead><tbody></tbody></table></div>
+  </section>
+  <section class="card">
+    <h2>Adapters</h2>
+    <div style="overflow-x:auto"><table class="tbl" id="adapters"><thead><tr><th>Source</th><th>Read up to</th><th>Last run</th><th>When</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</main>
+</body>
+</html>

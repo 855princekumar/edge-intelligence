@@ -1,0 +1,146 @@
+[
+ {
+  "model": "bm25",
+  "license": "stdlib",
+  "inbox": {
+   "texts": 31,
+   "labels": 4,
+   "precision_at_5": 0.781
+  },
+  "hostguard-mail": {
+   "texts": 16,
+   "labels": 3,
+   "precision_at_5": 0.488
+  },
+  "cross_wording": {
+   "queries": 29,
+   "hit_at_5": 0.483,
+   "mrr": 0.429
+  },
+  "texts_per_s": null,
+  "peak_rss_mb": 34.8
+ },
+ {
+  "model": "tfidf",
+  "license": "BSD-3-Clause (scikit-learn)",
+  "load_s": 1.59,
+  "texts": 109,
+  "texts_per_s": 1823.4,
+  "inbox": {
+   "texts": 31,
+   "labels": 4,
+   "precision_at_5": 0.71
+  },
+  "hostguard-mail": {
+   "texts": 16,
+   "labels": 3,
+   "precision_at_5": 0.463
+  },
+  "cross_wording": {
+   "queries": 29,
+   "hit_at_5": 0.517,
+   "mrr": 0.488
+  },
+  "peak_rss_mb": 123.3
+ },
+ {
+  "model": "bge-small-en-v1.5",
+  "license": "MIT",
+  "load_s": 16.38,
+  "dims": 384,
+  "model_mb": 67.2,
+  "texts": 109,
+  "texts_per_s": 27.3,
+  "inbox": {
+   "texts": 31,
+   "labels": 4,
+   "precision_at_5": 0.806
+  },
+  "hostguard-mail": {
+   "texts": 16,
+   "labels": 3,
+   "precision_at_5": 0.562
+  },
+  "cross_wording": {
+   "queries": 29,
+   "hit_at_5": 0.69,
+   "mrr": 0.667
+  },
+  "peak_rss_mb": 383.5
+ },
+ {
+  "model": "all-MiniLM-L6-v2",
+  "license": "Apache-2.0",
+  "load_s": 21.1,
+  "dims": 384,
+  "model_mb": 91.1,
+  "texts": 109,
+  "texts_per_s": 69.1,
+  "inbox": {
+   "texts": 31,
+   "labels": 4,
+   "precision_at_5": 0.761
+  },
+  "hostguard-mail": {
+   "texts": 16,
+   "labels": 3,
+   "precision_at_5": 0.475
+  },
+  "cross_wording": {
+   "queries": 29,
+   "hit_at_5": 0.69,
+   "mrr": 0.649
+  },
+  "peak_rss_mb": 392.8
+ },
+ {
+  "model": "jina-v2-small-en",
+  "license": "Apache-2.0",
+  "load_s": 21.82,
+  "dims": 512,
+  "model_mb": 130.5,
+  "texts": 109,
+  "texts_per_s": 51.5,
+  "inbox": {
+   "texts": 31,
+   "labels": 4,
+   "precision_at_5": 0.813
+  },
+  "hostguard-mail": {
+   "texts": 16,
+   "labels": 3,
+   "precision_at_5": 0.575
+  },
+  "cross_wording": {
+   "queries": 29,
+   "hit_at_5": 0.69,
+   "mrr": 0.667
+  },
+  "peak_rss_mb": 502.1
+ },
+ {
+  "model": "jina-v2-base-en",
+  "license": "Apache-2.0",
+  "load_s": 78.91,
+  "dims": 768,
+  "model_mb": 548.1,
+  "texts": 109,
+  "texts_per_s": 8.6,
+  "inbox": {
+   "texts": 31,
+   "labels": 4,
+   "precision_at_5": 0.813
+  },
+  "hostguard-mail": {
+   "texts": 16,
+   "labels": 3,
+   "precision_at_5": 0.575
+  },
+  "cross_wording": {
+   "queries": 29,
+   "hit_at_5": 0.655,
+   "mrr": 0.601
+  },
+  "peak_rss_mb": 1240.1
+ }
+]

@@ -1,0 +1,147 @@
+[
+ {
+  "src": "inbox",
+  "label": "heartbeat",
+  "q": "the monitoring agent stopped sending its keepalive messages"
+ },
+ {
+  "src": "inbox",
+  "label": "heartbeat",
+  "q": "device went quiet on the message broker"
+ },
+ {
+  "src": "inbox",
+  "label": "heartbeat",
+  "q": "the agent on the board is reporting again"
+ },
+ {
+  "src": "inbox",
+  "label": "heartbeat",
+  "q": "broker delivered the will message when the device dropped"
+ },
+ {
+  "src": "inbox",
+  "label": "status",
+  "q": "server cannot reach the pi over ssh"
+ },
+ {
+  "src": "inbox",
+  "label": "status",
+  "q": "network error while connecting to the device"
+ },
+ {
+  "src": "inbox",
+  "label": "status",
+  "q": "the box answers again from the server"
+ },
+ {
+  "src": "inbox",
+  "label": "status",
+  "q": "edge device fell off the network"
+ },
+ {
+  "src": "inbox",
+  "label": "alert",
+  "q": "cpu is getting too hot"
+ },
+ {
+  "src": "inbox",
+  "label": "alert",
+  "q": "temperature went above the limit"
+ },
+ {
+  "src": "inbox",
+  "label": "alert",
+  "q": "board is overheating inside the enclosure"
+ },
+ {
+  "src": "inbox",
+  "label": "alert",
+  "q": "the heat warning went away"
+ },
+ {
+  "src": "inbox",
+  "label": "alert",
+  "q": "the processor is slowing itself down because of heat"
+ },
+ {
+  "src": "inbox",
+  "label": "logins",
+  "q": "remote shell needs a browser approval before letting us in"
+ },
+ {
+  "src": "inbox",
+  "label": "logins",
+  "q": "automatic logins were stopped after failed attempts"
+ },
+ {
+  "src": "inbox",
+  "label": "logins",
+  "q": "ssh logins work again after approval"
+ },
+ {
+  "src": "inbox",
+  "label": "low_power",
+  "q": "power adapter too weak for the raspberry pi"
+ },
+ {
+  "src": "inbox",
+  "label": "low_power",
+  "q": "bad usb cable causing brownouts on the board"
+ },
+ {
+  "src": "inbox",
+  "label": "low_power",
+  "q": "replace the charger, the device keeps losing voltage"
+ },
+ {
+  "src": "hostguard-mail",
+  "label": "Attack",
+  "q": "an ip address was banned after attacking the server"
+ },
+ {
+  "src": "hostguard-mail",
+  "label": "Attack",
+  "q": "brute force attempts were blocked"
+ },
+ {
+  "src": "hostguard-mail",
+  "label": "Advisory",
+  "q": "a vulnerability was found in an installed package"
+ },
+ {
+  "src": "hostguard-mail",
+  "label": "Advisory",
+  "q": "security bulletin about software we run"
+ },
+ {
+  "src": "hostguard-mail",
+  "label": "Updates",
+  "q": "the machine must restart to finish patching"
+ },
+ {
+  "src": "hostguard-mail",
+  "label": "Host change",
+  "q": "someone modified sensitive system files"
+ },
+ {
+  "src": "hostguard-mail",
+  "label": "Host change",
+  "q": "integrity check noticed changed configuration"
+ },
+ {
+  "src": "hostguard-mail",
+  "label": "Daily report",
+  "q": "summary of today's open problems"
+ },
+ {
+  "src": "hostguard-mail",
+  "label": "Health",
+  "q": "a docker service stopped running"
+ },
+ {
+  "src": "hostguard-mail",
+  "label": "Health",
+  "q": "all services are up again"
+ }
+]

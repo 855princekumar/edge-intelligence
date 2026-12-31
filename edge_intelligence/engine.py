@@ -140,7 +140,9 @@ def run(cfg, eng=None, now=None, narrate=True, second_opinion=None, recent_days=
         'rules': dict(detectors.R),
         'branding': dict(cfg.report),
         'narrative': None, 'narrative_note': None,
+        'memory': None,
     }
+    report['memory'] = remember(cfg, eng, fleet, report['findings'])
     if narrate:
         step(5, 6, 'Writing the summary')
         facts = {'period': report['period'], 'totals': report['totals'],
@@ -149,8 +151,34 @@ def run(cfg, eng=None, now=None, narrate=True, second_opinion=None, recent_days=
                  'evidence': [f.as_dict() for f in findings]}
         if report['second_opinion']['nodes']:
             facts['second_opinion'] = report['second_opinion']['nodes']
+        if report['memory'] and report['memory'].get('themes'):
+            facts['themes'] = [{'theme': th['label'], 'cases': th['cases'], 'nodes': th['nodes'], 'new': th['new']}
+                               for th in report['memory']['themes'][:5]]
         report['narrative'], report['narrative_note'] = narrator.write(cfg, facts)
     return report
+
+
+def remember(cfg, eng, fleet, findings, similar_for=30):
+    """The memory layer (0.4.0): sync the adapters, then the period's themes and, for the first
+    findings, the closest past cases. None when the memory is off; never raises."""
+    from edge_intelligence import adapters, memory
+    if not memory.enabled():
+        return None
+    try:
+        mem = memory.get(cfg.out_dir)
+        synced = adapters.sync(cfg, mem, eng)
+        since, until = fleet.split.isoformat() + 'Z', fleet.now.isoformat() + 'Z'
+        out = {'status': mem.status(), 'synced': synced, 'themes': [], 'cases': 0}
+        th = mem.themes(since, until)
+        out.update({k: th.get(k) for k in ('themes', 'cases', 'wordings', 'theme_count', 'model')})
+        for f in findings[:similar_for]:
+            res = mem.similar('%s %s' % (f.get('title', ''), f.get('kind', '').replace('_', ' ')),
+                              subject=f.get('node_name', ''), k=2, before=since)
+            f['similar'] = [{k: r[k] for k in ('score', 'template', 'source', 'subject', 'outcome', 'at',
+                                                'cases_like_this')} for r in res['results']]
+        return out
+    except Exception as e:                              # noqa: BLE001 - the report never waits on the memory
+        return {'problem': '%s: %s' % (type(e).__name__, str(e)[:200]), 'themes': []}
 
 
 def markdown(report):
@@ -175,6 +203,18 @@ def markdown(report):
     for f in report['findings']:
         ev = ', '.join('%s %s' % (k.replace('_', ' '), v) for k, v in f['evidence'].items() if v is not None)
         lines.append('- **%s** `%s` %s: %s. _%s_ (score %.2f)' % (f['node_name'], f['severity'], f['kind'], f['title'], ev, f['score']))
+        for r in f.get('similar') or []:
+            lines.append('  - like before: %s (%s, %s): %s' % (r['template'], r['source'], (r['at'] or '')[:10],
+                                                           r['outcome'] or 'no outcome recorded'))
+    mem = report.get('memory') or {}
+    if mem.get('themes'):
+        lines += ['', '## Themes this period (memory)', '',
+                  '%d case(s) from every source, %d theme(s) by meaning (%s).' % (
+                      mem.get('cases') or 0, mem.get('theme_count') or 0, mem.get('model') or ''), '']
+        for th in mem['themes']:
+            past = '; '.join('%s (%dx)' % (o['outcome'], o['times']) for o in th['past_outcomes']) or 'no outcome recorded'
+            lines.append('- %s**%s**: %d case(s), %d node(s), %s. Before: %s' % (
+                '**NEW** ' if th['new'] else '', th['label'], th['cases'], th['nodes'], ', '.join(th['sources']), past))
     so = report['second_opinion']
     lines += ['', '## Second opinion (Kev)', '']
     if not so['nodes']:
