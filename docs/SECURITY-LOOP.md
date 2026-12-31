@@ -76,7 +76,8 @@ export going stale, an address that keeps coming back.
 ## Past cases (0.4.0)
 
 Before a finding is decided, the memory layer ([MEMORY.md](MEMORY.md)) looks up its 3 closest past
-cases: host-guard's earlier problems and advisories, EdgeShell's alerts and tickets, and this loop's
+cases (0.4.1: only real precedents: at least an hour old, never the item being decided or this loop's
+earlier decisions on it, and only cases whose outcome says how they ended): host-guard's earlier problems and advisories, EdgeShell's alerts and tickets, and this loop's
 own earlier decisions, each with how it ended. They go into the audit row (`similar`) and, numbers
 masked, to the language model as context only: its answer is still checked against the finding's own
 action list and evidence. The decision is then remembered as a case itself.
