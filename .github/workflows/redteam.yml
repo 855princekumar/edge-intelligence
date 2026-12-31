@@ -18,7 +18,7 @@ permissions:
 jobs:
   attack-packs:
     name: edge-redteam web pack
-    uses: 855princekumar/edge-redteam/.github/workflows/attack-packs.yml@6e707fbcda2b47eb007b06e5b9a27fb883446396   # v0.2.0
+    uses: 855princekumar/edge-redteam/.github/workflows/attack-packs.yml@2ed84c44c2529e06f236c2b4deb4fcf6032df09d   # v0.3.0
     with:
       packs: web
       target: http://127.0.0.1:8077
@@ -36,11 +36,11 @@ jobs:
           -e EI_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
           edge-intelligence:redteam serve
       health_url: http://127.0.0.1:8077/health
-      edge_redteam_ref: 6e707fbcda2b47eb007b06e5b9a27fb883446396   # v0.2.0
+      edge_redteam_ref: 2ed84c44c2529e06f236c2b4deb4fcf6032df09d   # v0.3.0
 
   zap:
     name: Shared OWASP ZAP baseline
-    uses: 855princekumar/edge-redteam/.github/workflows/zap-baseline.yml@6e707fbcda2b47eb007b06e5b9a27fb883446396   # v0.2.0
+    uses: 855princekumar/edge-redteam/.github/workflows/zap-baseline.yml@2ed84c44c2529e06f236c2b4deb4fcf6032df09d   # v0.3.0
     with:
       target_url: http://127.0.0.1:8077
       setup_command: |
@@ -56,4 +56,14 @@ jobs:
           -e EI_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
           edge-intelligence:redteam serve
       health_url: http://127.0.0.1:8077/health
-      edge_redteam_ref: 6e707fbcda2b47eb007b06e5b9a27fb883446396   # v0.2.0
+      edge_redteam_ref: 2ed84c44c2529e06f236c2b4deb4fcf6032df09d   # v0.3.0
+
+  # edge-redteam 0.3.0: no secret baked into the image (TruffleHog over every layer, nothing sent
+  # anywhere; only matches outside third-party files fail it).
+  image-secrets:
+    name: Secrets in the image (TruffleHog)
+    uses: 855princekumar/edge-redteam/.github/workflows/image-secrets.yml@2ed84c44c2529e06f236c2b4deb4fcf6032df09d   # v0.3.0
+    with:
+      image: edge-intelligence:ci
+      build_context: .
+      dockerfile: docker/Dockerfile
