@@ -1,0 +1,81 @@
+{
+ "nodes": 208,
+ "node_hours": 364798,
+ "incidents": 3241,
+ "river_seconds": 62.6,
+ "zscore_seconds": 83.3,
+ "rates": [
+  {
+   "rate": 0.002,
+   "river": {
+    "alarms": 314,
+    "alarms_per_node_week": 0.14,
+    "precision": 0.3822,
+    "recall": 0.0478
+   },
+   "zscore": {
+    "alarms": 312,
+    "alarms_per_node_week": 0.14,
+    "precision": 0.9135,
+    "recall": 0.0515
+   },
+   "random_precision": 0.2554,
+   "river_lift": 1.5,
+   "zscore_lift": 3.58
+  },
+  {
+   "rate": 0.005,
+   "river": {
+    "alarms": 787,
+    "alarms_per_node_week": 0.36,
+    "precision": 0.324,
+    "recall": 0.0923
+   },
+   "zscore": {
+    "alarms": 781,
+    "alarms_per_node_week": 0.36,
+    "precision": 0.6773,
+    "recall": 0.0685
+   },
+   "random_precision": 0.2445,
+   "river_lift": 1.33,
+   "zscore_lift": 2.77
+  },
+  {
+   "rate": 0.01,
+   "river": {
+    "alarms": 1574,
+    "alarms_per_node_week": 0.72,
+    "precision": 0.305,
+    "recall": 0.1567
+   },
+   "zscore": {
+    "alarms": 1562,
+    "alarms_per_node_week": 0.72,
+    "precision": 0.452,
+    "recall": 0.0765
+   },
+   "random_precision": 0.2486,
+   "river_lift": 1.23,
+   "zscore_lift": 1.82
+  },
+  {
+   "rate": 0.02,
+   "river": {
+    "alarms": 3149,
+    "alarms_per_node_week": 1.45,
+    "precision": 0.289,
+    "recall": 0.2379
+   },
+   "zscore": {
+    "alarms": 3124,
+    "alarms_per_node_week": 1.44,
+    "precision": 0.3604,
+    "recall": 0.1049
+   },
+   "random_precision": 0.2433,
+   "river_lift": 1.19,
+   "zscore_lift": 1.48
+  }
+ ]
+}
