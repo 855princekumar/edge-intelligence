@@ -355,3 +355,31 @@ def test_the_report_has_themes_and_past_cases_and_never_fails_on_memory(cfg, mon
     assert 'not readable' in json.dumps(r['memory']['synced']['edgeshell'])       # the test database has no inbox
     monkeypatch.setenv('EI_MEMORY', '0')
     assert engine.run(cfg, narrate=False)['memory'] is None
+
+
+def test_a_decision_cites_real_precedents_not_itself_or_same_day_echoes(tmp_path, monkeypatch):
+    """0.4.1: on production 0.4.0 cited the finding's own host-guard advisory and same-day decisions
+    whose outcome was only "waiting_admin (not run)"."""
+    from edge_intelligence import security as sec
+    monkeypatch.setattr(memory, '_MEM', {})
+    monkeypatch.setenv('EI_MEMORY_MODEL', 'off')
+    m = memory.get(str(tmp_path))
+    f = {'id': 'abc123def456', 'kind': 'fix_available', 'title': 'A fix is ready: mariadb 11.4.13 (CVE-2026-61742)',
+         'advisory': '0a6095cc', 'evidence': {'advisory': '0a6095cc'}}
+    m.add([
+        {'source': 'hostguard', 'kind': 'advisory', 'text': 'advisory CVE-2026-61742 in mariadb 11.4.13', 'at': iso(0, 300),
+         'uid': 'hostguard:advisory-0a6095cc', 'ref': 'advisory-0a6095cc'},                         # the item itself
+        {'source': 'edge-intelligence', 'kind': 'security:fix_available', 'text': 'A fix is ready: mariadb 11.4.13 (CVE-2026-61742)',
+         'at': iso(0, 300), 'outcome': 'apply_update: waiting_admin (not run)',
+         'uid': 'edge-intelligence:decision-abc123def456-x', 'ref': 'decision-abc123def456-x'},    # its own decision
+        {'source': 'edge-intelligence', 'kind': 'security:fix_available', 'text': 'A fix is ready: openssl 3.0.2 (CVE-2026-1)',
+         'at': iso(0, 200), 'outcome': 'apply_update: waiting_admin (not run)', 'ref': 'decision-other-y'},  # no outcome yet
+        {'source': 'edge-intelligence', 'kind': 'security:fix_available', 'text': 'A fix is ready: mariadb 11.4.9 (CVE-2026-1111)',
+         'at': iso(0, 10), 'outcome': 'apply_update: taken (applied, healthy)', 'ref': 'decision-recent-z'},   # 10 min old
+        {'source': 'edge-intelligence', 'kind': 'security:fix_available', 'text': 'A fix is ready: mariadb 11.4.2 (CVE-2026-2222)',
+         'at': iso(30), 'outcome': 'apply_update: taken (applied by an administrator)', 'ref': 'decision-month-old'},  # a real precedent
+    ])
+    past = sec._similar(m, f)
+    assert [p['like'] for p in past] == ['A fix is ready: mariadb <n> (CVE-<n>-<n>)']
+    assert past[0]['outcome'] == 'apply_update: taken (applied by an administrator)'
+    assert past[0]['when'] == iso(30)[:10]

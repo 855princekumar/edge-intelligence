@@ -190,6 +190,7 @@ class Embedder:
         import onnxruntime as ort
         from tokenizers import Tokenizer
         try:
+            ort.set_default_logger_severity(3)        # errors only: no notice about a telemetry device id
             ort.disable_telemetry_events()            # nothing leaves the server, onnxruntime's telemetry included
         except AttributeError:
             pass
@@ -438,9 +439,12 @@ class Memory:
             return {ids[i]: float(sims[i]) for i in range(len(ids))}
         return index.scores(q)
 
-    def similar(self, text, subject='', k=5, source=None, exclude_uid=None, min_score=MIN_SCORE, before=None):
+    def similar(self, text, subject='', k=5, source=None, exclude_uid=None, min_score=MIN_SCORE, before=None,
+                exclude_like=(), informative=False):
         """The k closest past cases, best first; each template gives its latest case with an outcome
-        (else its latest case), and how many cases it has."""
+        (else its latest case), and how many cases it has. exclude_like: uid patterns (SQL LIKE) to
+        leave out, such as the item being decided; informative: only cases whose outcome says how it
+        ended (not empty, not "not run", not "recorded only")."""
         t0 = time.perf_counter()
         with self.lock:
             scores = self._template_scores(text, subject)
@@ -459,6 +463,12 @@ class Memory:
                 if before:
                     q += ' AND at < ?'
                     args.append(before)
+                for pattern in exclude_like:
+                    q += ' AND uid NOT LIKE ?'
+                    args.append(pattern)
+                if informative:
+                    q += (" AND outcome IS NOT NULL AND outcome != '' AND outcome NOT LIKE '%(not run)%'"
+                          " AND outcome NOT LIKE '%recorded only%'")
                 rows = c.execute(q + ' ORDER BY (outcome IS NOT NULL AND outcome != \'\') DESC, at DESC LIMIT 1', args).fetchall()
                 if not rows:
                     continue
