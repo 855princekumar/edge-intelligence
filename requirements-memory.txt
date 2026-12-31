@@ -1,0 +1,6 @@
+# The memory layer's embedding model (the [memory] extra), pinned for the image.
+# onnxruntime (MIT), tokenizers (Apache-2.0), numpy (BSD-3-Clause); tokenizers stays on 0.x:
+# 1.0 changed its interface.
+onnxruntime==1.32.0
+tokenizers==0.23.3
+numpy==2.6.0

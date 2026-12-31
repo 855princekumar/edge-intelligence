@@ -48,7 +48,11 @@
       const t = el('div'); t.appendChild(pill(f.severity || '', SEV[f.severity] || 'info')); t.appendChild(document.createTextNode(' ' + (f.title || ''))); td(tr, t);
       td(tr, evidence(f));
       const rec = el('div'); rec.appendChild(el('b', null, (x.recommendation.action || '').replace(/_/g, ' ')));
-      rec.appendChild(el('div', 'small', x.recommendation.why)); rec.appendChild(el('div', 'small muted', 'by ' + x.recommendation.by)); td(tr, rec);
+      rec.appendChild(el('div', 'small', x.recommendation.why)); rec.appendChild(el('div', 'small muted', 'by ' + x.recommendation.by));
+      (x.similar || []).forEach(function (p) {
+        rec.appendChild(el('div', 'small muted', 'like before (' + p.when + ', ' + p.source + '): ' + p.like + ' -> ' + p.outcome));
+      });
+      td(tr, rec);
       td(tr, x.kev == null ? 'not asked' : x.kev.toFixed(2));
       const v = VERDICT[x.verdict] || [x.verdict, 'info'];
       const vc = el('div'); vc.appendChild(pill(v[0], v[1])); vc.appendChild(el('div', 'small muted', x.reason)); td(tr, vc);

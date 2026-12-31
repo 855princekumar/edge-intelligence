@@ -54,11 +54,29 @@ its reason and the result.
 host-guard's export must be a regular file (never a link), at most 8 MB, JSON, carrying host-guard's
 `generated` time, and recent. Anything else is reported as the run's problem and nothing is decided.
 
+The export is read as host-guard writes it: `generated` in epoch seconds (an ISO time is accepted
+too), the bans under `gui.jails`, and advisory tiers named `Critical`, `Moderate` and `Low`. 0.3.0
+expected a text time and refused every real export ("host-guard status time is not readable"), so it
+decided nothing on a real server; 0.4.0 fixes it and tests against an export of that exact shape.
+
 ## Actions go through host-guard
 
 An action that is taken is one small JSON file in host-guard's intel inbox (`EI_HOSTGUARD_INBOX`). host-guard,
 as root, checks it again and runs only: **ban** (one public address, in its own jail, at most a few a day),
 **hold** (a known advisory id) and **alert** (a mail). Each is mailed to the administrators with how to undo it.
+
+No alert is sent for what host-guard has already mailed itself (an advisory with or without a fix, an
+open problem, a pending reboot): those decisions are logged as "recorded only", so the administrators
+get one mail per problem, from host-guard. Alerts are sent for what only this loop sees: host-guard's
+export going stale, an address that keeps coming back.
+
+## Past cases (0.4.0)
+
+Before a finding is decided, the memory layer ([MEMORY.md](MEMORY.md)) looks up its 3 closest past
+cases: host-guard's earlier problems and advisories, EdgeShell's alerts and tickets, and this loop's
+own earlier decisions, each with how it ended. They go into the audit row (`similar`) and, numbers
+masked, to the language model as context only: its answer is still checked against the finding's own
+action list and evidence. The decision is then remembered as a case itself.
 
 | Setting | Default | |
 | --- | --- | --- |

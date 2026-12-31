@@ -79,11 +79,40 @@ def test_kev_agreeing_bans_and_disagreeing_does_not(tmp_path, monkeypatch):
 def test_alerts_are_always_taken_and_updates_never(tmp_path):
     adv = [{'id': 'a1b2c3d4', 'tier': 'P1', 'status': 'open', 'name': 'openssl', 'vuln': 'CVE-2026-0001', 'fixable': True},
            {'id': 'e5f6a7b8', 'tier': 'P2', 'status': 'open', 'name': 'libfoo', 'vuln': 'CVE-2026-0002', 'fixable': False}]
-    s, a, sent = go(tmp_path, advisories=adv)
+    s, a, sent = go(tmp_path, advisories=adv, mails=[{'subject': '[P2 High] Advisory | x | libfoo: CVE-2026-0002'}])
     by = {d['finding']['kind']: d for d in a['decisions']}
     assert by['fix_available']['recommendation']['action'] == 'apply_update'
     assert by['fix_available']['verdict'] == 'waiting_admin' and 'only an administrator' in by['fix_available']['reason']
     assert by['no_fix_yet']['verdict'] == 'taken'
+    assert by['no_fix_yet']['result'].startswith('recorded only')       # host-guard mailed it already (0.4.0)
+    assert sent == []
+
+
+def test_an_alert_host_guard_did_not_mail_is_sent(tmp_path):
+    adv = [{'id': 'e5f6a7b8', 'tier': 'Critical', 'status': 'open', 'name': 'libfoo', 'vuln': 'CVE-2026-0002', 'fixable': False}]
+    s, a, sent = go(tmp_path, advisories=adv, mails=[{'subject': 'Daily report: 3 open problem(s)'}])
+    assert [json.loads(p.read_text())['action'] for p in sent] == ['alert']
+
+
+def test_the_language_model_cannot_turn_an_admin_action_into_an_alert(tmp_path, monkeypatch):
+    adv = [{'id': 'a1b2c3d4', 'tier': 'Critical', 'status': 'open', 'name': 'openssl', 'vuln': 'CVE-2026-0001', 'fixable': True}]
+    monkeypatch.setattr(sec, 'recommend', lambda cfg, f, past=None: ('raise_alert', 'just tell them', 'language model'))
+    s, a, sent = go(tmp_path, advisories=adv)
+    d = a['decisions'][0]
+    assert d['recommendation']['action'] == 'apply_update' and d['verdict'] == 'waiting_admin'
+
+
+@pytest.mark.parametrize('gen', [time.time() + 3600, 1e13, float('inf')])
+def test_a_future_or_odd_export_time_is_not_believed(tmp_path, gen):
+    p = tmp_path / 'status.json'
+    p.write_text(json.dumps({'generated': gen if gen != float('inf') else 'Infinity', 'gui': {'jails': ['x']}}))
+    st, problem = sec.read_status(str(p))
+    assert st is None and problem
+
+
+def test_an_alert_host_guard_cannot_send_itself_is_sent(tmp_path):
+    s, a, sent = go(tmp_path, age_s=3 * 3600)                            # host-guard stopped exporting
+    assert a['decisions'][0]['finding']['kind'] == 'stale_export'
     assert [json.loads(p.read_text())['action'] for p in sent] == ['alert']
 
 
@@ -150,3 +179,26 @@ def test_the_policy_is_fixed():
     assert sec.decide('hold_update', 0.6)[0] == 'taken' and sec.decide('hold_update', 0.59)[0] == 'waiting_admin'
     for admin in ('apply_update', 'check_backups', 'review_settings', 'anything_else'):
         assert sec.decide(admin, 1.0)[0] == 'waiting_admin'
+
+
+# ---------------------------------------------------------------- 0.4.0: host-guard's real export
+def test_the_real_export_shape_is_read(tmp_path):
+    """host-guard writes "generated" as epoch seconds, keeps the bans under gui.jails, and names tiers
+    Critical, Moderate and Low. 0.3.0 refused this shape ("status time is not readable") and decided nothing."""
+    data = {'site': 'test', 'generated': time.time() - 30, 'advisories': [
+                {'id': '0a6095cc', 'name': 'nginx', 'vuln': 'CVE-2026-1', 'tier': 'Critical', 'status': 'open',
+                 'fixable': True, 'due': None, 'held_by': '', 'where': 'container'},
+                {'id': '1b2c3d4e', 'name': 'curl', 'vuln': 'CVE-2026-2', 'tier': 'Moderate', 'status': 'open',
+                 'fixable': True, 'due': None, 'held_by': '', 'where': 'host'}],
+            'open_problems': [{'key': 'backup-stale', 'subject': 'Backups are old', 'at': time.time() - 600}],
+            'sources': [{'id': 'nvd', 'failing': False}], 'reboot_needed': False, 'bans': None,
+            'gui': {'jails': {'sshd': {'now': 1, 'total': 3, 'ips': ['1.2.3.4']},
+                              'recidive': {'now': 1, 'total': 1, 'ips': ['1.2.3.4']}}}}
+    p = tmp_path / 'status.json'
+    p.write_text(json.dumps(data))
+    status, problem = sec.read_status(str(p))
+    assert problem is None and 25 <= status['_age_s'] <= 120
+    kinds = sorted(f['kind'] for f in sec.rules(status, {}))
+    assert kinds == ['fix_available', 'open_problem', 'repeat_offender']   # Moderate is not acted on here
+    assert sec.export_time('2026-12-31 10:00:00') == sec.export_time('2026-12-31T10:00:00')
+    assert sec.export_time('soon') is None and sec.export_time(True) is None

@@ -5,6 +5,7 @@
   edge-intelligence serve                             the web view, the API, and runs on a schedule
   edge-intelligence check                             show the settings (no secrets) and test the source
   edge-intelligence quiet --types a,b --at 2 --tz +05:30   nodes idle, cool and online at that hour (maintenance)
+  edge-intelligence memory status|sync|similar TEXT|themes   the memory layer (0.4.0, docs/MEMORY.md)
 """
 import argparse
 import hmac
@@ -23,8 +24,12 @@ WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
 STATIC = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
           '/style.css': ('style.css', 'text/css; charset=utf-8'), '/logo.svg': ('logo.svg', 'image/svg+xml'),
           '/security.html': ('security.html', 'text/html; charset=utf-8'),
-          '/security.js': ('security.js', 'text/javascript; charset=utf-8')}
+          '/security.js': ('security.js', 'text/javascript; charset=utf-8'),
+          '/memory.html': ('memory.html', 'text/html; charset=utf-8'),
+          '/memory.js': ('memory.js', 'text/javascript; charset=utf-8')}
 MAX_INGEST_BYTES = 2 * 1024 * 1024
+MAX_EVENTS_BYTES = 512 * 1024
+MAX_EVENTS = 1000
 RUN_GAP_S = 60
 
 
@@ -93,6 +98,15 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.headers.get('Authorization', '')
         return bool(token) and hmac.compare_digest(auth.encode(), ('Bearer ' + token).encode())
 
+    def _authorized_any(self, tokens):
+        """_authorized with any of several tokens (each at least 32 characters)."""
+        good = [t for t in tokens if t and len(t) >= 32]
+        auth = self.headers.get('Authorization', '')
+        for t in good:
+            if hmac.compare_digest(auth.encode(), ('Bearer ' + t).encode()):
+                return self._authorized(t)
+        return self._authorized(good[0] if good else '')
+
     def _authorized(self, token):
         """The token check with a brake (authlimit.py): True, or the 401/429 answer is already sent."""
         limiter, addr = getattr(self.server, 'auth_limiter', None), self.client_address[0]
@@ -129,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(security.audit(self.server.out_dir)))
         if path.startswith('/v1/runs/'):
             return self._run_get(path[len('/v1/runs/'):])
+        if path.startswith('/v1/memory/'):                 # 0.4.0: the memory layer
+            return self._memory_get(path[len('/v1/memory/'):])
         names = {'/v1/report/latest': ('latest.json', 'application/json'),
                  '/v1/report/latest.md': ('latest.md', 'text/markdown; charset=utf-8'),
                  '/v1/report/latest.html': ('latest.html', 'text/html; charset=utf-8'),
@@ -149,6 +165,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?', 1)[0]
         if path == '/v1/ingest':
             return self._ingest()
+        if path == '/v1/memory/events':
+            return self._memory_events()
         if path == '/v1/config':
             return self._config()
         if path == '/v1/runs':
@@ -225,6 +243,82 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, json.dumps({'error': 'not saved: %s' % str(e)[:200]}))
         return self._send(200, json.dumps(dict(out, saved=True)))
 
+    def _memory(self):
+        from edge_intelligence import memory
+        if not memory.enabled():
+            self._send(404, '{"error": "the memory layer is off (EI_MEMORY=0)"}')
+            return None
+        return memory.get(self.server.out_dir)
+
+    def _memory_get(self, what):
+        from urllib.parse import parse_qs
+        mem = self._memory()
+        if mem is None:
+            return None
+        q = {k: v[0] for k, v in parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '').items()}
+        if what == 'status':
+            return self._send(200, json.dumps(mem.status()))
+        if what == 'similar':
+            text = (q.get('q') or '').strip()
+            if not 0 < len(text) <= 400:
+                return self._send(400, '{"error": "q: the text to look up, 1 to 400 characters"}')
+            try:
+                k = min(20, max(1, int(q.get('k', '5'))))
+            except ValueError:
+                k = 5
+            src = q.get('source') or None
+            if src and not memory_source_ok(src):
+                return self._send(400, '{"error": "source: a source name"}')
+            return self._send(200, json.dumps(mem.similar(text, subject=(q.get('subject') or '')[:64], k=k, source=src)))
+        if what == 'themes':
+            from datetime import timedelta
+            try:
+                days = min(90, max(1, int(q.get('days', '7'))))
+            except ValueError:
+                days = 7
+            since = (datetime.utcnow() - timedelta(days=days)).strftime('%Y-%m-%dT%H:%M:%SZ')
+            return self._send(200, json.dumps(mem.themes(since)))
+        return self._send(404, '{"error": "not found"}')
+
+    def _memory_events(self):
+        """POST /v1/memory/events: {"events": [...]} or a list; each memory.validate_event. Token:
+        EI_MEMORY_TOKEN when set (give it to the other stacks), else the API token."""
+        from edge_intelligence import memory
+        if not self._authorized_any([os.environ.get('EI_MEMORY_TOKEN', ''), self.server.token]):
+            return None
+        mem = self._memory()
+        if mem is None:
+            return None
+        try:
+            n = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            n = -1
+        if not 0 < n <= MAX_EVENTS_BYTES:
+            return self._send(413, '{"error": "send 1 byte to 512 KB"}')
+        if 'application/json' not in (self.headers.get('Content-Type') or ''):
+            return self._send(415, '{"error": "Content-Type: application/json"}')
+        try:
+            body = json.loads(self.rfile.read(n).decode('utf-8'))
+        except (ValueError, UnicodeDecodeError):
+            return self._send(400, '{"error": "not JSON"}')
+        events = body.get('events') if isinstance(body, dict) else body
+        if not isinstance(events, list) or not 0 < len(events) <= MAX_EVENTS:
+            return self._send(400, json.dumps({'error': 'events: a list of 1 to %d' % MAX_EVENTS}))
+        good, bad = [], []
+        for i, ev in enumerate(events):
+            try:
+                good.append(memory.validate_event(ev))
+            except ValueError as e:
+                bad.append({'index': i, 'error': str(e)[:120]})
+        room = mem.external_room()
+        if good and room <= 0:
+            return self._send(429, json.dumps({'error': 'too many events this hour (%d), try later' % memory.MAX_EXTERNAL_PER_HOUR}),
+                              extra={'Retry-After': '600'})
+        over = len(good) - room if len(good) > room else 0
+        new, updated = mem.add(good[:room]) if good else (0, 0)
+        return self._send(200 if good else 400, json.dumps({'stored': new, 'updated': updated, 'refused': bad[:50],
+                                                            'over_quota': over}))
+
     def _ingest(self):
         cfg = self.server.cfg
         if not cfg.data_dir or not cfg.ingest_token:
@@ -251,6 +345,11 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write('%s %s\n' % (self.address_string(), fmt % args))
 
 
+def memory_source_ok(src):
+    from edge_intelligence import memory
+    return bool(memory.SOURCE_RE.match(src))
+
+
 def make_server(cfg, bind, port):
     srv = ThreadingHTTPServer((bind, port), Handler)
     srv.token, srv.out_dir, srv.cfg = cfg.api_token, cfg.out_dir, cfg
@@ -267,6 +366,8 @@ def cmd_serve(cfg, _args):
         raise SystemExit('EI_API_TOKEN must be set, at least 32 characters (it signs in to the web view and the API)')
     if cfg.ingest_token and len(cfg.ingest_token) < 32:
         raise SystemExit('EI_INGEST_TOKEN must be at least 32 characters')
+    if os.environ.get('EI_MEMORY_TOKEN') and len(os.environ['EI_MEMORY_TOKEN']) < 32:
+        raise SystemExit('EI_MEMORY_TOKEN must be at least 32 characters')
     # all interfaces of the container or host; put it behind a firewall or a TLS proxy (docs/STANDALONE.md)
     srv = make_server(cfg, os.environ.get('EI_BIND', '0.0.0.0'), int(os.environ.get('EI_PORT', '8077')))  # nosec B104
 
@@ -295,6 +396,25 @@ def cmd_serve(cfg, _args):
     threading.Thread(target=loop, daemon=True).start()
     print('edge-intelligence %s serving on %s:%d' % (__version__, *srv.server_address), file=sys.stderr)
     srv.serve_forever()
+
+
+def cmd_memory(cfg, args):
+    """edge-intelligence memory status | sync | similar "TEXT" | themes [--days 7]"""
+    from datetime import timedelta
+    from edge_intelligence import adapters, memory
+    mem = memory.get(cfg.out_dir)
+    if args.what == 'sync':
+        out = adapters.sync(cfg, mem)
+    elif args.what == 'similar':
+        if not args.text:
+            raise SystemExit('memory similar "TEXT": the text to look up')
+        out = mem.similar(args.text, k=max(1, min(20, args.k)))
+    elif args.what == 'themes':
+        out = mem.themes((datetime.utcnow() - timedelta(days=max(1, min(90, args.days)))).strftime('%Y-%m-%dT%H:%M:%SZ'))
+    else:
+        out = mem.status()
+    print(json.dumps(out, indent=1, default=str))
+    return 0
 
 
 def cmd_quiet(cfg, args):
@@ -335,9 +455,15 @@ def main(argv=None):
     q.add_argument('--json', action='store_true')
     sub.add_parser('serve')
     sub.add_parser('check')
+    m = sub.add_parser('memory', help='the memory layer: status, sync, similar TEXT, themes')
+    m.add_argument('what', choices=('status', 'sync', 'similar', 'themes'))
+    m.add_argument('text', nargs='?', default='')
+    m.add_argument('--k', type=int, default=5)
+    m.add_argument('--days', type=int, default=7)
     args = ap.parse_args(argv)
     cfg = Config.from_env()
-    return {'run': cmd_run, 'evaluate': cmd_evaluate, 'serve': cmd_serve, 'check': cmd_check, 'quiet': cmd_quiet}[args.cmd](cfg, args)
+    return {'run': cmd_run, 'evaluate': cmd_evaluate, 'serve': cmd_serve, 'check': cmd_check, 'quiet': cmd_quiet,
+            'memory': cmd_memory}[args.cmd](cfg, args)
 
 
 if __name__ == '__main__':

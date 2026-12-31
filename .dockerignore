@@ -2,6 +2,8 @@
 !requirements.txt
 !requirements-ml.txt
 !requirements-pdf.txt
+!requirements-memory.txt
+!docker/fetch_model.py
 !pyproject.toml
 !README.md
 !edge_intelligence/
