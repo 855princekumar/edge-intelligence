@@ -55,17 +55,25 @@ flowchart LR
   end
   K[Layer 3: Kev<br/>second opinion]
   L[Layer 2: local LLM<br/>summary, numbers checked]
+  subgraph MEM[Memory, 0.4.0]
+    PC[/Past cases: EdgeShell alerts and tickets,<br/>host-guard, SenseHive, POST /v1/memory/events/]
+    MM[Templates matched by meaning<br/>all-MiniLM-L6-v2 on the CPU]
+  end
   R{{Report}}
   ES --> D
   CSV --> D
   API --> D
+  PC --> MM
   D --> M --> R
   D --> K --> R
   D --> L --> R
+  MM -->|themes, like before| R
+  MM -->|precedents| SEC[Security decisions]
   R --> W[Web view]
   R --> H[Branded HTML / PDF]
   R --> J[JSON API]
   R --> E[EdgeShell Insights]
+  MM --> LB[EdgeShell inbox: Like before]
 ```
 
 ## What it finds

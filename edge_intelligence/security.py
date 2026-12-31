@@ -408,12 +408,23 @@ def _memory(cfg, out_dir):
 
 
 def _similar(mem, f, k=3):
-    """The closest past cases for a finding, before this run (its own earlier decisions included)."""
+    """Real precedents for a finding: cases at least an hour old, never the item being decided (its
+    host-guard advisory or problem, this loop's earlier decisions on it), and only those whose outcome
+    says how they ended (0.4.1: 0.4.0 cited the finding's own advisory and same-day "not run" decisions)."""
     if mem is None:
         return []
+    from datetime import timedelta
     from edge_intelligence import memory
+    own = ['edge-intelligence:decision-%s-%%' % f['id']]
+    if f.get('advisory'):
+        own.append('hostguard:advisory-%s%%' % str(f['advisory'])[:16])
+    problem = (f.get('evidence') or {}).get('problem')
+    if problem:
+        own.append('hostguard:problem-%s-%%' % str(problem)[:40])
+    hour_ago = (datetime.now(UTC) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
     try:
-        res = mem.similar('%s %s' % (f['title'], f['kind'].replace('_', ' ')), k=k)
+        res = mem.similar('%s %s' % (f['title'], f['kind'].replace('_', ' ')), k=k, before=hour_ago,
+                          exclude_like=own, informative=True)
     except Exception:                                   # noqa: BLE001
         return []
     return [dict(p, score=r['score']) for p, r in zip(memory.summarise_outcomes(res['results']), res['results'], strict=True)]

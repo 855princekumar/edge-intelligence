@@ -78,8 +78,9 @@ METRIC_WORDS = {'disk': 'disk space used (storage filling up)', 'temp': 'tempera
 def _alert_case(r):
     mins = _minutes(r.get('opened_at'), r.get('cleared_at')) if r.get('cleared_at') else None
     metric = r.get('metric') or 'metric'
+    words = METRIC_WORDS.get(metric) or METRIC_WORDS.get(metric.split('_')[0].lower()) or metric.replace('_', ' ')
     text = '%s alert, %s: %s over the threshold %s (peak %s)' % (
-        r.get('level') or '', METRIC_WORDS.get(metric, metric), r.get('value'), r.get('threshold'), r.get('peak'))
+        r.get('level') or '', words, r.get('value'), r.get('threshold'), r.get('peak'))
     return {'source': 'edgeshell', 'kind': 'alert:%s' % (r.get('metric') or 'metric'), 'text': text,
             'subject': r.get('node_name') or '', 'severity': r.get('level') or '',
             'outcome': ('cleared after %d min' % mins) if mins is not None else None,

@@ -7,14 +7,17 @@ nobody has to take on trust.
 ```mermaid
 flowchart LR
     H[host-guard, root: status export] -->|read only| R[1. rules: findings with evidence]
-    R --> L[2. local language model: one action from the finding's own list]
+    R --> MEM[(memory, 0.4.0: 3 closest past cases<br/>and how they ended)]
+    MEM -->|context, numbers masked| L[2. local language model: one action from the finding's own list]
+    R --> L
     L --> K[3. Kev: take it now?]
     K --> P{fixed policy}
-    P -->|raise alert, always| A[host-guard intel inbox]
+    P -->|raise alert, unless host-guard's mail log<br/>shows it mailed this item| A[host-guard intel inbox]
     P -->|ban or hold, only if Kev agrees| A
     P -->|update, backups, settings| W[waits for an administrator]
     A --> H2[host-guard checks again and runs it]
-    R & L & K & P --> LOG[(audit log: security-audit.jsonl)]
+    R & L & K & P --> LOG[(audit log: security-audit.jsonl<br/>with the cited past cases)]
+    LOG -->|each decision remembered| MEM
     LOG --> UI[/security.html, GET /v1/security/]
 ```
 
@@ -73,7 +76,8 @@ export going stale, an address that keeps coming back.
 ## Past cases (0.4.0)
 
 Before a finding is decided, the memory layer ([MEMORY.md](MEMORY.md)) looks up its 3 closest past
-cases: host-guard's earlier problems and advisories, EdgeShell's alerts and tickets, and this loop's
+cases (0.4.1: only real precedents: at least an hour old, never the item being decided or this loop's
+earlier decisions on it, and only cases whose outcome says how they ended): host-guard's earlier problems and advisories, EdgeShell's alerts and tickets, and this loop's
 own earlier decisions, each with how it ended. They go into the audit row (`similar`) and, numbers
 masked, to the language model as context only: its answer is still checked against the finding's own
 action list and evidence. The decision is then remembered as a case itself.
