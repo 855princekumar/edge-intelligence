@@ -200,8 +200,9 @@ layer 1 with ML (measured above, about 9 % of its memory). Details and tiers: [d
   names are cleaned before any model sees them, and Kev gets none.
 - **Local:** no cloud, no paid API; the report has no script and is served under a policy that allows none.
 - **The container** runs as a non-root user, read only, with no capabilities. See [SECURITY.md](SECURITY.md).
-- **Security testing:** every pull request runs edge-redteam's web pack and the shared OWASP ZAP baseline against
-  a disposable copy, and every version tag needs a clean audit report. Real results and the findings:
+- **Security testing:** every pull request runs edge-redteam's web pack (with its injection payloads) and the
+  shared OWASP ZAP baseline against a disposable copy, the built image is scanned layer by layer for secrets, and
+  every version tag needs a clean audit report. Real results and the findings:
   [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md).
 
 ## The memory layer (0.4.0)
@@ -211,6 +212,12 @@ with how they ended. The report groups the period into themes ("heartbeat silent
 212 cases, 41 devices, usually back within 5 minutes"), each security decision cites its closest past
 cases, and any other stack can add cases or look them up over the API. It runs standalone too.
 [docs/MEMORY.md](docs/MEMORY.md) has the wiring guide and the benchmark on real fleet data.
+
+**Why no online anomaly model.** River (online isolation forest, half-space trees and drift detectors) was
+replayed on 75 days of real hourly data from 208 devices and 3,241 incidents before it could be added. At the
+same alarm budget it was less precise than a plain per-device robust z-score, so it was left out:
+a model is added only when a real-data backtest beats the plain baseline.
+[docs/ANOMALY-EVALUATION.md](docs/ANOMALY-EVALUATION.md) has the method, the numbers and the script.
 
 ## The security loop (0.3.0)
 
@@ -223,7 +230,8 @@ web view's Security page. [docs/SECURITY-LOOP.md](docs/SECURITY-LOOP.md).
 
 0.4.0 reads host-guard's export as host-guard actually writes it (0.3.0 refused it and decided nothing),
 cites the closest past cases in every decision, and no longer sends an alert for what host-guard has
-already mailed itself.
+already mailed itself. 0.4.1 cites only real precedents: never the finding itself, the same advisory, a
+decision from the last hour, or one that was only recorded or is still waiting for a person.
 
 ## Part of the Edge Fleet Ecosystem
 
