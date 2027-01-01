@@ -1,4 +1,4 @@
-"""The report: five A4 pages, one glance each, made to print (and to become the PDF, report_pdf.py).
+"""The report: six A4 pages, one glance each, made to print (and to become the PDF, report_pdf.py).
 
   1 At a glance          health of the fleet, ratios, response rate, what to act on now and the action
   2 Fleet trends         day by day across the window, findings by kind and severity, the worst nodes
@@ -372,6 +372,9 @@ def _value(fs):
 
 
 # ------------------------------------------------------------------ the document
+LIKE_ON_CARD = 0.45   # a node card cites a past case only this close: at 0.35 to 0.45 the wrong kind showed (disk for uptime)
+
+
 def render(report):
     b = report.get('branding') or {}
     org = b.get('organisation') or ''
@@ -511,12 +514,16 @@ def render(report):
             metric = ('temp_max', C['orange'], 'peak temperature a day')
         else:
             metric = ('uptime', C['blue'], 'uptime % a day')
+        like = max((r for x in fs for r in x.get('similar') or [] if (r.get('score') or 0) >= LIKE_ON_CARD),
+                   key=lambda r: r['score'], default=None)
+        like = ('<div class="nl">Like before: %s (%s)</div>' % (e(like['template'][:110]), e(like.get('outcome') or 'no outcome recorded'))
+                if like else '')
         cards.append('<div class="ncard" style="border-left-color:%s"><div class="nh"><b>%s</b>%s</div><div class="nk">%s</div>'
-            '<div class="ns">%s<span>%s</span></div><div class="na">%s</div></div>'
+            '<div class="ns">%s<span>%s</span></div><div class="na">%s</div>%s</div>'
             % (SEV.get(top['severity'], C['mute']), e(n),
                ''.join('<span class="pill sm" style="background:%s">%s</span>' % (KIND_COLOR.get(x['kind'], C['gray']), e(KIND.get(x['kind'], x['kind'])))
                        for x in fs[:3]),
-               e(' · '.join(_key(x) for x in fs[:3])), spark(s.get(metric[0]) or [], metric[1]), e(metric[2]), e(top.get('action') or '')))
+               e(' · '.join(_key(x) for x in fs[:3])), spark(s.get(metric[0]) or [], metric[1]), e(metric[2]), e(top.get('action') or ''), like))
     add('<table class="cards">%s</table>' % ''.join('<tr>%s</tr>' % ''.join('<td>%s</td>' % c for c in cards[i:i + 2])
                                                    for i in range(0, len(cards), 2)))
     if ov.get('offline_nodes'):
@@ -579,13 +586,18 @@ def render(report):
         'ROC AUC %s on %s recorded faults' % (_num(fo['roc_auc'], 2), fo.get('faults')) if fo.get('roc_auc') is not None
         else (fo.get('note') or 'trained with the daily report once faults are recorded on the Hardware page')))
 
+    add('</section>')
+
+    # ---- page 5: memory and security (0.4.2)
+    add('<section class="page">')
+    head(5, 'Memory and security', 'what happened before, and what the security loop did')
     mem = report.get('memory') or {}
     add('<div class="card"><div class="ct">Themes this period<span class="cts">the memory layer: %s case(s) from every '
         'source, grouped by meaning (%s)</span></div>' % (e(mem.get('cases') or 0), e(mem.get('model') or 'off')))
     if mem.get('themes'):
         add('<table class="t sm"><thead><tr><th>Theme</th><th>Cases</th><th>Nodes</th><th>From</th><th>How it ended before</th>'
             '</tr></thead><tbody>')
-        for th in mem['themes'][:10]:
+        for th in mem['themes'][:12]:
             past = '; '.join('%s (%dx)' % (o['outcome'], o['times']) for o in th['past_outcomes']) or 'no outcome recorded'
             add('<tr><td>%s<b>%s</b></td><td>%s</td><td>%s</td><td>%s</td><td class="muted">%s</td></tr>' % (
                 '<span class="pill" style="background:#7c3aed">new</span> ' if th['new'] else '', e(th['label']), e(th['cases']), e(th['nodes']),
@@ -593,11 +605,27 @@ def render(report):
         add('</tbody></table>')
     else:
         add('<div class="empty">%s</div>' % e(mem.get('problem') or 'No case in this period, or the memory layer is off.'))
+    add('</div>')
+    sec = report.get('security') or {}
+    add('<div class="card"><div class="ct">Security this period<span class="cts">the security loop: the local model recommends, '
+        'Kev checks, safe actions only run alone</span></div>')
+    if sec.get('decisions'):
+        add('<div class="small">%s decision(s): %s</div>' % (e(sec['decisions']), e(', '.join(
+            '%s %s' % (k, v) for k, v in sorted(sec['verdicts'].items())))))
+        add('<table class="t sm"><thead><tr><th>When</th><th>Finding</th><th>Action</th><th>Verdict</th><th>Like before</th>'
+            '</tr></thead><tbody>')
+        for d in sec['latest']:
+            add('<tr><td>%s</td><td>%s</td><td><b>%s</b></td><td>%s</td><td class="muted">%s</td></tr>' % (
+                e(d['at'][5:].replace('T', ' ')), e(d['title']), e(d['action'].replace('_', ' ')), e(d['verdict']),
+                e(d['like'] or 'no past case')))
+        add('</tbody></table>')
+    else:
+        add('<div class="empty">No security decision in this period, or the security loop is off.</div>')
     add('</div></section>')
 
-    # ---- page 5: how it is made
+    # ---- page 6: how it is made
     add('<section class="page">')
-    head(5, 'How this report is made', 'from the node to this page, and who does what')
+    head(6, 'How this report is made', 'from the node to this page, and who does what')
     add('<div class="card"><div class="ct">The pipeline<span class="cts">ELT: loaded as collected, transformed in the database, '
         'read only here</span></div>%s</div>' % pipeline())
     eco = ['<div class="eco-i" style="border-top-color:%s"><div class="eco-s" style="color:%s">%s</div><b>%s</b><span>%s</span></div>'
@@ -663,6 +691,7 @@ h2{font-size:14pt;margin:0 0 7px}.h2s{font-size:8.5pt;color:#64748b;font-weight:
 .ncard{border:1px solid #e5e7eb;border-left:4px solid;border-radius:9px;padding:5px 8px;break-inside:avoid;page-break-inside:avoid}
 .nh{font-size:9pt}.nk{font-size:8pt;margin:1px 0}.ns{display:flex;align-items:center;gap:6px;font-size:7pt;color:#64748b}
 .na{font-size:7.5pt;color:#4f46e5;font-weight:600}
+.nl{font-size:7pt;color:#6b7280;margin-top:2px}
 .cor{font-size:8pt;margin:3px 0}.rho{float:right;font-weight:800;color:#4f46e5}
 .note,.muted{color:#64748b;font-size:7pt}.small{font-size:8pt}.empty{color:#16a34a;font-size:8.5pt}
 .eco-i{border:1px solid #e5e7eb;border-top:3px solid;border-radius:8px;padding:4px 7px;font-size:7.5pt}

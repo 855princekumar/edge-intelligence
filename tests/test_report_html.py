@@ -1,5 +1,6 @@
 """The branded HTML report: complete, escaped, script-free, and served with a strict policy."""
 import re
+from datetime import timedelta
 import threading
 import urllib.request
 
@@ -19,7 +20,7 @@ def test_the_report_has_every_section_credits_and_no_script(cfg):
                  'EdgeShell', 'SenseHive', 'Heartbeat agent', 'host-guard', 'edge-intelligence L1', 'edge-intelligence L2',
                  'edge-intelligence L3', 'Acronyms', 'Example Utility', 'Prepared for Operations', 'Breiman'):
         assert part in html, part
-    assert html.count('class="page"') == 5                                     # five pages, one glance each
+    assert html.count('class="page"') == 6                                     # six pages, one glance each
     assert '<script' not in html.lower() and 'javascript:' not in html.lower()
     assert '<svg' in html and 'Replace or upgrade the 5 V supply' in html      # a rule-based action for the weak supply
     assert not re.search(r'(src|href)="http://', html)                       # no external resource loaded
@@ -33,7 +34,7 @@ def test_the_overview_counts_every_node_once(cfg):
     assert all(f['action'] for f in rep['findings'] if f['kind'] in ('power', 'availability', 'thermal', 'reboots'))
 
 
-def test_the_pdf_has_the_same_five_pages(cfg):
+def test_the_pdf_has_the_same_six_pages(cfg):
     import pytest
     from edge_intelligence import report_pdf
     if not report_pdf.available():
@@ -41,7 +42,7 @@ def test_the_pdf_has_the_same_five_pages(cfg):
     from weasyprint import HTML
     html = report_html.render(engine.run(cfg, now=NOW, narrate=False))
     assert report_pdf.render(html)[:5] == b'%PDF-'
-    assert len(HTML(string=html).render().pages) == 5                         # nothing spills onto a sixth page
+    assert len(HTML(string=html).render().pages) == 6                         # nothing spills onto a seventh page
 
 
 def test_hostile_text_is_escaped(cfg):
@@ -79,3 +80,43 @@ def test_the_served_html_report_allows_no_script(cfg):
         assert "default-src 'none'" in csp and 'script-src' not in csp
     finally:
         srv.shutdown()
+
+
+def _seed_security(out_dir, at):
+    import json
+    import os
+    os.makedirs(out_dir, exist_ok=True)
+    rows = [{'at': at, 'finding': {'id': 'f1', 'kind': 'advisory', 'severity': 'critical', 'title': 'web server: <b>CVE-0000-0001</b>',
+                                   'evidence': {}, 'source': 'hostguard'},
+             'similar': [{'like': 'web server advisory, image pulled again', 'outcome': 'fixed by a new image', 'times': 2}],
+             'recommendation': {'action': 'hold_update', 'why': 'x', 'by': 'rules'}, 'kev': None, 'verdict': 'taken',
+             'reason': 'safe action', 'result': 'written'},
+            {'at': '2000-01-01T00:00:00Z', 'finding': {'title': 'too old to count'}, 'recommendation': {'action': 'raise_alert'},
+             'verdict': 'taken'}]
+    with open(os.path.join(out_dir, 'security-audit.jsonl'), 'w', encoding='utf-8') as fh:
+        fh.write('\n'.join(json.dumps(r) for r in rows) + '\nnot json\n')
+
+
+def test_the_report_shows_the_security_loop_and_like_before(cfg):
+    _seed_security(cfg.out_dir, (NOW - timedelta(days=1)).strftime('%Y-%m-%dT%H:%M:%SZ'))
+    rep = engine.run(cfg, now=NOW, narrate=False)
+    sec = rep['security']
+    assert sec['decisions'] == 1 and sec['verdicts'] == {'taken': 1}          # the old row is outside the period
+    rep['findings'][0]['similar'] = [{'score': 0.9, 'template': 'supply too weak on <node>', 'source': 'edgeshell',
+                                      'subject': 'x', 'outcome': 'supply replaced', 'at': '2026-11-01', 'cases_like_this': 3}]
+    rep['findings'][1]['similar'] = [{'score': 0.40, 'template': 'a weak match', 'source': 'edgeshell', 'subject': 'x',
+                                      'outcome': None, 'at': '2026-11-01', 'cases_like_this': 1}]
+    html = report_html.render(rep)
+    assert 'a weak match' not in html                                          # below the card's bar, not cited
+    assert 'Security this period' in html and 'hold update' in html and 'fixed by a new image' in html
+    assert '&lt;b&gt;CVE-0000-0001' in html and '<b>CVE' not in html          # outside text is escaped
+    assert 'Like before: supply too weak on &lt;node&gt; (supply replaced)' in html
+    md = engine.markdown(rep)
+    assert '## Security this period' in md and 'Like before: web server advisory' in md
+    assert html.count('class="page"') == 6
+
+
+def test_no_security_loop_no_section_problem(cfg):
+    rep = engine.run(cfg, now=NOW, narrate=False)
+    assert rep['security'] is None
+    assert 'No security decision in this period' in report_html.render(rep)

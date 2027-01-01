@@ -141,8 +141,10 @@ def run(cfg, eng=None, now=None, narrate=True, second_opinion=None, recent_days=
         'branding': dict(cfg.report),
         'narrative': None, 'narrative_note': None,
         'memory': None,
+        'security': None,
     }
     report['memory'] = remember(cfg, eng, fleet, report['findings'])
+    report['security'] = security_digest(cfg.out_dir, fleet.split.isoformat() + 'Z')
     if narrate:
         step(5, 6, 'Writing the summary')
         facts = {'period': report['period'], 'totals': report['totals'],
@@ -183,6 +185,40 @@ def remember(cfg, eng, fleet, findings, similar_for=30):
         return {'problem': '%s: %s' % (type(e).__name__, str(e)[:200]), 'themes': []}
 
 
+def security_digest(out_dir, since, limit=6):
+    """The security loop's decisions in the judged period, for the report (0.4.2): counts by verdict
+    and action, and the latest few with the past case each one cited. None when the loop has not run."""
+    path = os.path.join(out_dir or '', 'security-audit.jsonl')
+    if not out_dir or not os.path.exists(path):
+        return None
+    rows = []
+    try:
+        with open(path, encoding='utf-8') as fh:
+            for ln in fh.readlines()[-5000:]:
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and str(r.get('at', '')) >= since:
+                    rows.append(r)
+    except OSError:
+        return None
+    verdicts, actions = {}, {}
+    for r in rows:
+        verdicts[r.get('verdict') or '?'] = verdicts.get(r.get('verdict') or '?', 0) + 1
+        a = (r.get('recommendation') or {}).get('action') or '?'
+        actions[a] = actions.get(a, 0) + 1
+    latest = []
+    for r in rows[::-1][:limit]:
+        f, rec, sim = r.get('finding') or {}, r.get('recommendation') or {}, (r.get('similar') or [None])[0]
+        latest.append({'at': str(r.get('at', ''))[:16], 'title': str(f.get('title', ''))[:140],
+                       'severity': f.get('severity') or '', 'action': rec.get('action') or '',
+                       'verdict': r.get('verdict') or '', 'result': str(r.get('result') or '')[:100],
+                       'like': (str(sim.get('like', ''))[:120] + (': ' + str(sim.get('outcome'))[:60] if sim.get('outcome') else ''))
+                       if isinstance(sim, dict) else ''})
+    return {'decisions': len(rows), 'verdicts': verdicts, 'actions': actions, 'latest': latest}
+
+
 def markdown(report):
     """The report as Markdown: the narrative when there is a grounded one, then the facts, always."""
     p, t = report['period'], report['totals']
@@ -217,6 +253,13 @@ def markdown(report):
             past = '; '.join('%s (%dx)' % (o['outcome'], o['times']) for o in th['past_outcomes']) or 'no outcome recorded'
             lines.append('- %s**%s**: %d case(s), %d node(s), %s. Before: %s' % (
                 '**NEW** ' if th['new'] else '', th['label'], th['cases'], th['nodes'], ', '.join(th['sources']), past))
+    sec = report.get('security')
+    if sec and sec.get('decisions'):
+        lines += ['', '## Security this period', '',
+                  '%d decision(s): %s.' % (sec['decisions'], ', '.join('%s %d' % (k, v) for k, v in sorted(sec['verdicts'].items()))), '']
+        for d in sec['latest']:
+            lines.append('- %s **%s**: %s, %s (%s)%s' % (d['at'], d['action'], d['title'], d['verdict'], d['result'],
+                                                       '. Like before: ' + d['like'] if d['like'] else ''))
     so = report['second_opinion']
     lines += ['', '## Second opinion (Kev)', '']
     if not so['nodes']:
