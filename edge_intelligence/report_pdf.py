@@ -1,4 +1,4 @@
-"""The report as a PDF: the same five A4 pages as the HTML report, laid out by WeasyPrint.
+"""The report as a PDF: the same six A4 pages as the HTML report, laid out by WeasyPrint.
 
 WeasyPrint turns HTML and CSS into PDF pages itself (no browser, no script), so text and charts land
 exactly where the HTML puts them, and the SVG charts stay vector. It is the `[pdf]` extra; without it

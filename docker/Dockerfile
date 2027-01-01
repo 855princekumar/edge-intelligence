@@ -25,7 +25,8 @@ RUN apt-get update -q && apt-get upgrade -y -q \
  && mkdir -p /data/reports && chown -R ei:ei /data
 COPY --from=build /opt/venv /opt/venv
 COPY --from=build /opt/models /opt/models
-ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 EI_OUT_DIR=/data/reports
+ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 EI_OUT_DIR=/data/reports \
+    XDG_CACHE_HOME=/tmp/.cache
 USER ei
 WORKDIR /data
 EXPOSE 8077

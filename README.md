@@ -91,7 +91,7 @@ flowchart LR
 
 ## The report
 
-Five A4 pages, one glance each, as a **PDF** (and the same pages as HTML), branded
+Six A4 pages, one glance each, as a **PDF** (and the same pages as HTML), branded
 *edge-intelligence, powered by EdgeShell*. Charts are vector SVG in the style of Apache ECharts; the report runs
 no script and loads nothing from outside, so it prints and mails exactly as shown.
 
@@ -99,13 +99,17 @@ no script and loads nothing from outside, so it prints and mails exactly as show
 | --- | --- |
 | 1 | Healthy, watch, act now and **offline all week**; response rate by signal, data completeness, ratios; the nodes to act on with the evidence and a plain action for each; the watch list |
 | 2 | Fleet trends day by day (under-voltage, heat, reboots, response rate), findings by kind and severity, the worst nodes |
-| 3 | A day-by-day state map of the flagged nodes, a card with a sparkline for each of the worst, the nodes that never answered |
+| 3 | A day-by-day state map of the flagged nodes, a card with a sparkline for each of the worst and, from the memory, **like before** (the closest past case and how it ended), the nodes that never answered |
 | 4 | Failure modes, hours of data to trust less, the product life cycle per node, what travels together, nodes that behave alike |
-| 5 | The pipeline (ELT), the role of every part of the ecosystem, method, rules, acronyms, references |
+| 5 | **Memory and security** (0.4.2): the period's themes from every stack with how each ended before, and the security loop's decisions (action, verdict, the past case each one cited) |
+| 6 | The pipeline (ELT), the role of every part of the ecosystem, method, rules, acronyms, references |
 
 <p align="center">
   <img src="docs/assets/report-cover.png" alt="Page 1: fleet health, ratios and response, the nodes to act on and the action" width="49%">
-  <img src="docs/assets/report-nodes.png" alt="Page 3: the day-by-day state map and a card for each of the worst nodes" width="49%">
+  <img src="docs/assets/report-nodes.png" alt="Page 3: the day-by-day state map and a card for each of the worst nodes, with like before" width="49%">
+</p>
+<p align="center">
+  <img src="docs/assets/report-memory.png" alt="Page 5: memory themes and the security loop's decisions" width="49%">
 </p>
 
 A sample made from a demo fleet (no real data): [docs/assets/sample-report.pdf](docs/assets/sample-report.pdf).
