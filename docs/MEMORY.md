@@ -179,6 +179,15 @@ are shown to the local language model as context. The model's answer is checked 
 masked, so they carry no numbers. Every decision is remembered as a case in turn, so the next
 similar finding sees what was done this time.
 
+A past case is cited only at a similarity of 0.45 or more (`CITE_SCORE`, 0.4.3), in a decision, on a
+node card and in the report. Between 0.35 and 0.45 the wrong kind of case matched on real data: every
+"a fix is ready" advisory cited the same openssh "no fix yet" case. The search itself (`similar`, the
+API) still answers from 0.35.
+
+If the model does not load for any reason (a changed library interface, a damaged file), the keyword
+match takes over and the memory status says why. The image's CI check fails the build when that
+happens, so a release never falls back silently.
+
 ## Settings
 
 | Variable | Default | What |

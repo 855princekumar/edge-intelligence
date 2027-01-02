@@ -6,6 +6,11 @@ updates:
     open-pull-requests-limit: 3
     groups:
       python: { patterns: ["*"] }
+    ignore:
+      # tokenizers 1.x changed its interface (enable_truncation is gone): the memory model would not load.
+      # Move by hand, with the image's "memory model loads" check, when memory.py supports 1.x.
+      - dependency-name: tokenizers
+        versions: [">=1"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
@@ -16,3 +21,8 @@ updates:
     directory: /docker
     schedule: { interval: monthly }
     open-pull-requests-limit: 2
+    ignore:
+      # A new Python needs onnxruntime wheels for it on amd64 and arm64 first (3.15 had none: the build failed).
+      # Patch releases of 3.12 still come; move the minor version by hand.
+      - dependency-name: python
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]

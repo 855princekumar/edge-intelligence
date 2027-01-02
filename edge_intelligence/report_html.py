@@ -14,6 +14,8 @@ import math
 from datetime import datetime, timedelta
 from html import escape
 
+from edge_intelligence import memory
+
 
 # Apache ECharts' default palette, mapped to meanings
 C = {'ink': '#0f172a', 'mute': '#64748b', 'line': '#e5e7eb', 'soft': '#f8fafc', 'blue': '#5470c6', 'green': '#3ba272',
@@ -372,7 +374,7 @@ def _value(fs):
 
 
 # ------------------------------------------------------------------ the document
-LIKE_ON_CARD = 0.45   # a node card cites a past case only this close: at 0.35 to 0.45 the wrong kind showed (disk for uptime)
+LIKE_ON_CARD = memory.CITE_SCORE   # a node card cites a past case only this close: at 0.35 to 0.45 the wrong kind showed
 
 
 def render(report):

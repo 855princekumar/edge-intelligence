@@ -48,6 +48,8 @@ THEME_SIMILARITY = 0.80        # two templates closer than this are one theme (e
 THEME_SIMILARITY_KEYWORD = 0.60
 MAX_THEME_TEMPLATES = 2000     # the most frequent wordings grouped; the rest counted as "other"
 MIN_SCORE = 0.35               # below this a "similar" case is not shown
+CITE_SCORE = 0.45              # a past case is cited as a precedent (a decision, a node card, the report) only this close:
+                               # at 0.35 to 0.45 the wrong kind matched (an openssh case for a mariadb fix, disk for uptime)
 SOURCE_RE = re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
 # The built-in adapters' sources: nobody can send cases as them (the events API, the inbox folder)
 RESERVED = ('edgeshell', 'hostguard', 'sensehive', 'edge-intelligence')
@@ -237,6 +239,8 @@ def load_model(model_dir=None, threads=1):
         return None, 'keyword match (model refused: %s)' % e
     except ImportError as e:
         return None, 'keyword match (%s is not installed: pip install edge-intelligence[memory])' % e.name
+    except Exception as e:                              # noqa: BLE001 - e.g. tokenizers 1.x changed its interface
+        return None, 'keyword match (the model did not load: %s: %s)' % (type(e).__name__, str(e)[:120])
 
 
 # ------------------------------------------------------------------ the keyword match

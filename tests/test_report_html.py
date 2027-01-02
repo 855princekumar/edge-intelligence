@@ -88,7 +88,8 @@ def _seed_security(out_dir, at):
     os.makedirs(out_dir, exist_ok=True)
     rows = [{'at': at, 'finding': {'id': 'f1', 'kind': 'advisory', 'severity': 'critical', 'title': 'web server: <b>CVE-0000-0001</b>',
                                    'evidence': {}, 'source': 'hostguard'},
-             'similar': [{'like': 'web server advisory, image pulled again', 'outcome': 'fixed by a new image', 'times': 2}],
+             'similar': [{'like': 'an unrelated weak case', 'outcome': 'nothing', 'times': 1, 'score': 0.36},
+                         {'like': 'web server advisory, image pulled again', 'outcome': 'fixed by a new image', 'times': 2, 'score': 0.8}],
              'recommendation': {'action': 'hold_update', 'why': 'x', 'by': 'rules'}, 'kev': None, 'verdict': 'taken',
              'reason': 'safe action', 'result': 'written'},
             {'at': '2000-01-01T00:00:00Z', 'finding': {'title': 'too old to count'}, 'recommendation': {'action': 'raise_alert'},
@@ -108,6 +109,7 @@ def test_the_report_shows_the_security_loop_and_like_before(cfg):
                                       'outcome': None, 'at': '2026-11-01', 'cases_like_this': 1}]
     html = report_html.render(rep)
     assert 'a weak match' not in html                                          # below the card's bar, not cited
+    assert 'an unrelated weak case' not in html                                # a weak precedent in the log is not shown
     assert 'Security this period' in html and 'hold update' in html and 'fixed by a new image' in html
     assert '&lt;b&gt;CVE-0000-0001' in html and '<b>CVE' not in html          # outside text is escaped
     assert 'Like before: supply too weak on &lt;node&gt; (supply replaced)' in html

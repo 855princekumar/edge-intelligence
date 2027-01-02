@@ -383,3 +383,28 @@ def test_a_decision_cites_real_precedents_not_itself_or_same_day_echoes(tmp_path
     assert [p['like'] for p in past] == ['A fix is ready: mariadb <n> (CVE-<n>-<n>)']
     assert past[0]['outcome'] == 'apply_update: taken (applied by an administrator)'
     assert past[0]['when'] == iso(30)[:10]
+
+
+def test_a_model_that_fails_to_load_falls_back_with_a_note(tmp_path, monkeypatch):
+    # tokenizers 1.x dropped enable_truncation: the model must not crash the run, and the note must say why
+    d = _model_dir(tmp_path)
+    monkeypatch.setenv('EI_MEMORY_MODEL_WRITABLE_OK', '1')
+
+    class Broken:
+        def __init__(self, *a, **k):
+            raise AttributeError("'Tokenizer' object has no attribute 'enable_truncation'")
+    monkeypatch.setattr(memory, 'Embedder', Broken)
+    emb, note = memory.load_model(d)
+    assert emb is None and note.startswith('keyword match') and 'enable_truncation' in note
+
+
+def test_the_security_loop_cites_only_close_precedents(monkeypatch):
+    from edge_intelligence import security
+    seen = {}
+
+    class Mem:
+        def similar(self, text, **kw):
+            seen.update(kw)
+            return {'results': []}
+    assert security._similar(Mem(), {'id': 'x', 'title': 'A fix is ready: mariadb', 'kind': 'advisory', 'evidence': {}}) == []
+    assert seen['min_score'] == memory.CITE_SCORE >= 0.45

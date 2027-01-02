@@ -6,7 +6,7 @@ import json
 import os
 from datetime import datetime, timedelta
 
-from edge_intelligence import __version__, detectors, files, kev, ml, narrator, overview, source
+from edge_intelligence import __version__, detectors, files, kev, memory, ml, narrator, overview, source
 
 GUARD = timedelta(minutes=2)          # as EdgeShell's data integrity windows
 
@@ -187,7 +187,8 @@ def remember(cfg, eng, fleet, findings, similar_for=30):
 
 def security_digest(out_dir, since, limit=6):
     """The security loop's decisions in the judged period, for the report (0.4.2): counts by verdict
-    and action, and the latest few with the past case each one cited. None when the loop has not run."""
+    and action, and the latest few with the past case each one cited (0.4.3: only one at memory.CITE_SCORE or
+    closer). None when the loop has not run."""
     path = os.path.join(out_dir or '', 'security-audit.jsonl')
     if not out_dir or not os.path.exists(path):
         return None
@@ -210,7 +211,9 @@ def security_digest(out_dir, since, limit=6):
         actions[a] = actions.get(a, 0) + 1
     latest = []
     for r in rows[::-1][:limit]:
-        f, rec, sim = r.get('finding') or {}, r.get('recommendation') or {}, (r.get('similar') or [None])[0]
+        f, rec = r.get('finding') or {}, r.get('recommendation') or {}
+        sim = next((s for s in r.get('similar') or [] if isinstance(s, dict) and isinstance(s.get('score'), (int, float))
+                    and s['score'] >= memory.CITE_SCORE), None)   # older log lines hold weaker matches: not shown
         latest.append({'at': str(r.get('at', ''))[:16], 'title': str(f.get('title', ''))[:140],
                        'severity': f.get('severity') or '', 'action': rec.get('action') or '',
                        'verdict': r.get('verdict') or '', 'result': str(r.get('result') or '')[:100],

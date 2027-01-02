@@ -424,7 +424,7 @@ def _similar(mem, f, k=3):
     hour_ago = (datetime.now(UTC) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
     try:
         res = mem.similar('%s %s' % (f['title'], f['kind'].replace('_', ' ')), k=k, before=hour_ago,
-                          exclude_like=own, informative=True)
+                          exclude_like=own, informative=True, min_score=memory.CITE_SCORE)
     except Exception:                                   # noqa: BLE001
         return []
     return [dict(p, score=r['score']) for p, r in zip(memory.summarise_outcomes(res['results']), res['results'], strict=True)]
